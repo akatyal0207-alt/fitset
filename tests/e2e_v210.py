@@ -1,0 +1,217 @@
+"""Lift Log v2.1.0 end-to-end tests (Playwright + Chrome, Galaxy Z Fold7 cover 412 px + unfolded 884 px).
+The 6 UI changes: Home launchpad (Quick log on its own screen), multi-set exercise cards (Set | Previous | Weight | Reps | ✓),
+rest dock (−15s / +30s / Pause / Skip), Smart Swap (today only vs permanently) + scaled warm-up sets, Progress › Body / Muscles,
+inline ★ PR + 4-stat summary. Screenshots → screenshots/v210/. Serve app/ on :8931 first (run_all.sh does)."""
+import json, os, re
+from datetime import datetime
+from llhelp import *
+from playwright.sync_api import sync_playwright
+HIST = '/tmp/v210-history.json'; HDB = make_history(HIST, end=datetime(2026, 11, 17), weeks=3)
+WED = utc_ms(datetime(2026, 11, 18, 18, 0))   # Wednesday 6 PM: Legs (Barbell Squat first) on the 5-day plan
+SAT = utc_ms(datetime(2026, 11, 21, 10, 0))   # Saturday: rest day
+SH = SHOTS + 'v210/'; os.makedirs(SH, exist_ok=True)
+EXP = os.environ.get('LL_EXPECT', '2.1.0')
+def tab(pg, t): pg.click(f'.tabs [data-tab="{t}"]'); pg.wait_for_timeout(250)
+def tall(pg, sel, n=48):
+    bb = pg.locator(sel).first.bounding_box(); return bool(bb) and bb['height'] >= n - 0.5
+def no_overflow(pg): return pg.evaluate('document.scrollingElement.scrollWidth <= innerWidth + 1')
+def rows(pg): return pg.locator('#workout .set-row2')
+def wr_skip(pg):
+    if pg.locator('#wr-skip').is_visible(): pg.click('#wr-skip'); pg.wait_for_timeout(150)
+def secs(t): m, s = t.split(':'); return int(m) * 60 + int(s)
+def wo(pg): return pg.evaluate('JSON.parse(JSON.stringify(window.__liftlog.db.meta.workout || null))')
+def shot(pg, name, sel=None):
+    hide_toast(pg)
+    if sel: pg.locator(sel).first.scroll_into_view_if_needed(); pg.wait_for_timeout(150)
+    pg.screenshot(path=SH + name)
+
+with sync_playwright() as p:
+    b = p.chromium.launch(executable_path='/usr/bin/google-chrome')
+    for size, tag in ((COVER, 'cover'), (UNFOLD, 'unfolded')):
+        # ===== 1. Home = 3-second launchpad =====
+        ctx, pg, ca = open_page(b, size, WED, HIST)
+        d = MEM(pg)
+        check(pg.evaluate('window.__liftlog.version') == EXP and d['schema'] == 5 and len(d['sets']) == len(HDB['sets']), f'{tag}: app {EXP}; v2.0 data (schema 5, {len(d["sets"])} sets) loads unchanged')
+        check(pg.locator('#new-ex').is_hidden() and pg.locator('#today').is_hidden() and pg.locator('#logger').is_hidden(), f'{tag}: H1 Quick log + Today\'s sets are gone from Home')
+        hero = pg.inner_text('#hero')
+        check('Legs' in pg.inner_text('#hero-title') and 'exercises' in hero and 'minutes' in hero, f'{tag}: H2 Today\'s Workout card: name, exercise count, est. minutes')
+        check('Start today’s workout' in pg.inner_text('#start-workout') and pg.locator('#empty-workout').is_visible() and pg.locator('#quick-anyway').is_visible(), f'{tag}: H2 primary Start + secondary Empty workout + Quick log')
+        check(tall(pg, '#start-workout') and tall(pg, '#empty-workout') and tall(pg, '#quick-anyway'), f'{tag}: H2 launch buttons ≥48 px')
+        ws = pg.inner_text('#week-strip')
+        check(pg.locator('#wk-streak').is_visible() and 'streak' in ws.lower() and '/3' in pg.inner_text('#week-strip .rt') and pg.locator('#week-strip .wk-days > *').count() == 7, f'{tag}: H3 weekly goal ring + streak + 7 day checks')
+        last = pg.inner_text('#d-last')
+        check('PREVIOUS WORKOUT' in last.upper() and 'Back' in last and 'Bent-Over Barbell Row' in last and re.search(r'[\d,]+\s*\n?\s*lb', last) is not None, f'{tag}: H4 previous workout: date, volume, top lifts')
+        check(pg.locator('#d-last .dl-ex, #d-last .dc-row, #d-last li').count() <= 3, f'{tag}: H4 at most 3 lifts listed')
+        check(pg.locator('#dash .qa').count() == 0 and pg.locator('#d-prog').count() == 0, f'{tag}: H4 nothing else on Home (no quick actions / progress card)')
+        check(no_overflow(pg), f'{tag}: H no sideways scroll on Home')
+        shot(pg, f'01-home-{tag}.png')
+        # Quick log is one tap away and Back returns to the launchpad
+        pg.click('#quick-anyway'); pg.wait_for_timeout(300)
+        check(pg.locator('#new-ex').is_visible() and pg.evaluate('window.__liftlog.nav.view') == 'log' and pg.locator('#ql-drawer').is_visible() and pg.evaluate("document.querySelector('#view-home .launch').inert"), f'{tag}: Q1 Quick log opens (v2.4.0: as a drawer over the launchpad, which goes inert)')
+        check('Quick log' in pg.inner_text('.ql-bar') and tall(pg, '.ql-bar [data-back]'), f'{tag}: Q1 Quick log has a title + 48 px back')
+        shot(pg, f'08-quick-log-{tag}.png')
+        pick(pg, 'Barbell Bench Press'); log(pg, 135, 5)
+        check(pg.inner_text('#rest-add').strip() == '+30s' and pg.locator('#rest-bar').is_visible(), f'{tag}: Q2 Quick log rest bar: −15s / +30s / Pause / Skip')
+        t1 = pg.evaluate('__liftlog.rest().end'); pg.click('#rest-add'); t2 = pg.evaluate('__liftlog.rest().end')
+        check(28000 <= t2 - t1 <= 31000, f'{tag}: Q2 +30s adds 30 s ({(t2 - t1) / 1000:.0f})')
+        skip_rest(pg); hide_toast(pg)
+        pg.go_back(); pg.wait_for_timeout(300)
+        check(pg.locator('#hero').is_visible() and pg.locator('#new-ex').is_hidden(), f'{tag}: Q3 phone back returns to the launchpad')
+        check('1 set today' in pg.inner_text('#quick-anyway'), f'{tag}: Q3 launchpad offers to resume Quick log: {pg.inner_text("#quick-anyway")!r}')
+        check(not ca, f'{tag}: no console errors (home): {ca[:3]}')
+        ctx.close()
+
+        # ===== 2. Workout cards: Set | Previous | Weight | Reps | ✓, inline ★ PR, rest dock =====
+        ctx, pg, ca = open_page(b, size, WED, HIST)
+        pg.click('#start-workout'); pg.wait_for_selector('#workout:not(.hidden)'); pg.wait_for_timeout(300)
+        check('Barbell Squat' in pg.inner_text('#workout'), f'{tag}: W1 workout opens on Barbell Squat')
+        hd = pg.inner_text('#workout .set-hd').upper()
+        check(all(k in hd for k in ('SET', 'PREVIOUS', 'LB', 'REPS')), f'{tag}: W1 header Set | Previous | lb | Reps | ✓: {hd!r}')
+        r0 = rows(pg).nth(0)
+        check(r0.locator('.prev-cell').inner_text().startswith('190×10') and rows(pg).nth(2).locator('.prev-cell').inner_text().startswith('190×8'), f'{tag}: W2 Previous shows last time inline ("190×10")')
+        bb = r0.locator('[data-in="w"]').bounding_box(); bb2 = r0.locator('[data-in="r"]').bounding_box()
+        check(bb['height'] >= 46 and bb2['height'] >= 46 and bb['width'] >= 34, f'{tag}: W3 weight/reps inputs are 46–48 px tall ({bb["height"]:.0f}×{bb["width"]:.0f})')
+        check(pg.evaluate("getComputedStyle(document.querySelector('#workout .set-row2 [data-in=w]')).fontVariantNumeric").find('tabular') >= 0, f'{tag}: W3 tabular numbers')
+        check(all((r0.locator(s).first.bounding_box() or {}).get('height', 0) >= 47.5 for s in ('[data-adj="w"]', '[data-adj="r"]', '.chk', '.kind-btn', '.prev-cell')), f'{tag}: W3 steppers, ✓, Set badge and Previous are ≥48 px tall')
+        sw = [r0.locator(s).nth(k).bounding_box()['width'] for s in ('[data-adj="w"]', '[data-adj="r"]') for k in (0, 1)]
+        check(min(sw) >= 44, f'{tag}: W3 −/+ steppers are ≥44 px wide (Ady): {[round(x) for x in sw]}')
+        check(no_overflow(pg) and r0.locator('[data-in="w"]').bounding_box()['width'] >= 40 and r0.locator('[data-in="r"]').bounding_box()['width'] >= 26, f'{tag}: W3 row still fits: inputs keep room, no sideways scroll')
+        w0 = float(r0.locator('[data-in="w"]').input_value())
+        r0.locator('[data-adj="w"][data-d="1"]').click(); pg.wait_for_timeout(100)
+        check(float(rows(pg).nth(0).locator('[data-in="w"]').input_value()) == w0 + 5, f'{tag}: W3 + adds 5 lb')
+        rows(pg).nth(0).locator('[data-adj="r"][data-d="-1"]').click(); pg.wait_for_timeout(100)
+        rv = int(rows(pg).nth(0).locator('[data-in="r"]').input_value())
+        rows(pg).nth(0).locator('[data-adj="r"][data-d="1"]').click(); pg.wait_for_timeout(100)
+        check(int(rows(pg).nth(0).locator('[data-in="r"]').input_value()) == rv + 1, f'{tag}: W3 rep stepper ±1')
+        # tap Previous to copy it; Copy all
+        rows(pg).nth(1).locator('.prev-cell').click(); pg.wait_for_timeout(100)
+        check(rows(pg).nth(1).locator('[data-in="w"]').input_value() == '190' and rows(pg).nth(1).locator('[data-in="r"]').input_value() == '9', f'{tag}: W4 tap Previous copies 190×9 into that row')
+        rows(pg).nth(2).locator('[data-in="w"]').fill('100'); rows(pg).nth(2).locator('[data-in="w"]').dispatch_event('change'); pg.wait_for_timeout(100)
+        pg.click('#wo-copy-all'); pg.wait_for_timeout(150)
+        vals = [(rows(pg).nth(k).locator('[data-in="w"]').input_value(), rows(pg).nth(k).locator('[data-in="r"]').input_value()) for k in range(3)]
+        check(vals == [('190', '10'), ('190', '9'), ('190', '8')], f'{tag}: W4 Copy all fills every set from last time: {vals}')
+        # Set badge cycles 1 → W → F → D → 1
+        kb = lambda: rows(pg).nth(2).locator('.kind-btn').inner_text().strip()
+        seq = [kb()]
+        for _ in range(4): rows(pg).nth(2).locator('.kind-btn').click(); pg.wait_for_timeout(80); seq.append(kb())
+        check(seq == ['3', 'W', 'F', 'D', '3'], f'{tag}: W5 Set badge cycles 3 → W → F → D → 3: {seq}')
+        check(pg.evaluate("getComputedStyle(document.querySelector('#workout .set-row2 .kind-btn b')).backgroundColor") != 'rgba(0, 0, 0, 0)', f'{tag}: W5 badge is coloured')
+        # PR: 200 × 8 beats the 190 × 10 history (e1RM + weight)
+        rows(pg).nth(0).locator('[data-in="w"]').fill('200'); rows(pg).nth(0).locator('[data-in="w"]').dispatch_event('change')
+        rows(pg).nth(0).locator('[data-in="r"]').fill('8'); rows(pg).nth(0).locator('[data-in="r"]').dispatch_event('change'); pg.wait_for_timeout(100)
+        rows(pg).nth(0).locator('[data-done]').click(); pg.wait_for_timeout(400)
+        r0 = rows(pg).nth(0)
+        check('done' in r0.get_attribute('class') and 'pr' in r0.get_attribute('class').split(), f'{tag}: P1 the set row turns green and gets a PR mark')
+        check(r0.locator('.chk .pr-badge').count() == 1 and 'PR' in r0.locator('.chk').inner_text() and 'Personal record' in r0.locator('.chk').get_attribute('aria-label'), f'{tag}: P1 its ✓ turns into a gold ★ PR badge')
+        check('rgb(245, 158, 11)' in pg.evaluate("getComputedStyle(document.querySelector('#workout .set-row2.pr .chk')).backgroundImage") or 'gradient' in pg.evaluate("getComputedStyle(document.querySelector('#workout .set-row2.pr .chk')).backgroundImage"), f'{tag}: P1 the badge is gold')
+        check(pg.locator('#pr-burst').count() == 1, f'{tag}: P1 the "New PR!" burst still fires')
+        s = MEM(pg)['sets'][-1]
+        check(s['exercise_id'] == 'barbell-squat' and s['weight'] == 200 and s['reps'] == 8, f'{tag}: P1 set saved (200×8 squat)')
+        # rest dock
+        check(pg.locator('#wo-rest.dock').is_visible() and pg.evaluate('__liftlog.rest().active'), f'{tag}: R1 the ✓ starts the rest timer in a dock')
+        dk = pg.locator('#wo-rest').bounding_box(); bar = pg.locator('#workout .wo-bar').first.bounding_box()
+        check(dk['y'] + dk['height'] <= bar['y'] + 1 and dk['height'] < size[1] * 0.3, f'{tag}: R1 dock sits right above the bottom bar ({dk["height"]:.0f} px tall), the sets stay visible')
+        check(all(pg.locator(s).is_visible() and tall(pg, s) for s in ('#wr-minus', '#wr-plus30', '#wr-pause', '#wr-skip')) and pg.locator('#wr-plus').count() == 0, f'{tag}: R2 dock: −15s, +30s, Pause, Skip (≥48 px)')
+        e1 = pg.evaluate('__liftlog.rest().end'); pg.click('#wr-minus'); e2 = pg.evaluate('__liftlog.rest().end'); pg.click('#wr-plus30'); e3 = pg.evaluate('__liftlog.rest().end')
+        check(14000 <= e1 - e2 <= 16000 and 29000 <= e3 - e2 <= 31000, f'{tag}: R2 −15s / +30s move the end time ({(e2 - e1) / 1000:.0f}, +{(e3 - e2) / 1000:.0f})')
+        left = pg.evaluate('Math.ceil((__liftlog.rest().end - Date.now()) / 1000)'); shown = secs(pg.inner_text('#wr-time'))
+        check(abs(left - shown) <= 1, f'{tag}: R3 countdown = ceil((end − now)/1000) ({shown} vs {left})')
+        pg.wait_for_function("!document.querySelector('#pr-burst') || document.querySelector('#pr-burst').classList.contains('hidden') || getComputedStyle(document.querySelector('#pr-burst')).opacity === '0'", timeout=6000); pg.wait_for_timeout(300); shot(pg, f'02-workout-pr-{tag}.png', '#set-card')
+        shot(pg, f'03-rest-dock-{tag}.png')
+        pg.click('#wr-pause'); pg.wait_for_timeout(1300); a = pg.inner_text('#wr-time'); pg.wait_for_timeout(1200)
+        check(pg.inner_text('#wr-time') == a and 'Resume' in pg.inner_text('#wr-pause'), f'{tag}: R4 Pause freezes the countdown')
+        pg.click('#wr-pause'); pg.wait_for_timeout(100)
+        pg.click('#wr-open'); pg.wait_for_selector('#rest-full'); check(pg.locator('#rest-full').is_visible(), f'{tag}: R5 tapping the time opens the big timer'); pg.keyboard.press('Escape'); pg.wait_for_timeout(300)
+        wr_skip(pg)
+        check(pg.locator('#wo-rest').count() == 0 and not pg.evaluate('__liftlog.rest().active'), f'{tag}: R6 Skip ends the rest')
+        # second set → not a PR (190×9 < 200×8): plain green ✓
+        rows(pg).nth(1).locator('[data-done]').click(); pg.wait_for_timeout(300); wr_skip(pg)
+        check('done' in rows(pg).nth(1).get_attribute('class') and rows(pg).nth(1).locator('.pr-badge').count() == 0, f'{tag}: P2 a set that beats nothing keeps the plain ✓')
+        # + Warm-up sets (heavy barbell lift → bar ×10, 50 % ×8, 70 % ×4, 85 % ×2 of the 200 lb top work set)
+        n0 = rows(pg).count(); pg.click('#wo-warmup'); pg.wait_for_timeout(200)
+        wr = [(rows(pg).nth(k).locator('[data-in="w"]').input_value(), rows(pg).nth(k).locator('[data-in="r"]').input_value(), rows(pg).nth(k).locator('.kind-btn').inner_text().strip()) for k in range(rows(pg).count()) if 'is-warmup' in rows(pg).nth(k).get_attribute('class')]
+        check(rows(pg).count() == n0 + 4 and [(w, r) for w, r, _ in wr] == [('45', '10'), ('100', '8'), ('140', '4'), ('170', '2')] and all(k == 'W' for *_, k in wr), f'{tag}: WU1 1-tap warm-ups scale to the work weight: {wr}')
+        check(pg.locator('#workout .is-warmup .prev-cell').first.inner_text().strip() in ('Bar', '45×10') or 'Bar' in pg.locator('#workout .is-warmup .prev-cell').first.inner_text(), f'{tag}: WU1 warm-up rows show their ramp step')
+        pg.click('#wo-warmup'); pg.wait_for_timeout(150)
+        check(rows(pg).count() == n0 + 4, f'{tag}: WU2 tapping again doesn’t add duplicates')
+        shot(pg, f'09-warmups-{tag}.png', '#set-card')
+        check(no_overflow(pg) and not ca, f'{tag}: no console errors / overflow (workout): {ca[:3]}')
+        # ===== 3. Smart Swap (••• menu) =====
+        pg.click('#workout [data-goto="1"]'); pg.wait_for_timeout(200)
+        cur = wo(pg); name1 = pg.locator('#workout .wo-ex-name, #workout h2').first.inner_text()
+        pg.click('#wo-menu'); pg.wait_for_selector('#wo-menu-sheet')
+        check('Smart swap' in pg.inner_text('#wo-menu-sheet'), f'{tag}: S1 ••• menu has Smart swap')
+        pg.click('[data-wm="replace"]'); pg.wait_for_selector('#xp-alts')
+        subs = pg.locator('#xp-alts [data-pick] small').all_inner_texts()
+        check(len(subs) >= 3 and 'Same muscle' in subs[0], f'{tag}: S2 swaps ranked same primary muscle + movement first: {subs[:2]}')
+        hide_toast(pg); pg.screenshot(path=SH + f'04a-smart-swap-list-{tag}.png')
+        pick_id = pg.get_attribute('#xp-alts [data-pick] >> nth=0', 'data-pick'); pg.click('#xp-alts [data-pick] >> nth=0'); pg.wait_for_selector('#swap-scope')
+        check(pg.locator('#swap-today').is_visible() and pg.locator('#swap-forever').is_visible() and 'permanently' in pg.inner_text('#swap-forever') and tall(pg, '#swap-today') and tall(pg, '#swap-forever'), f'{tag}: S3 asks "this workout only" vs "permanently"')
+        pg.wait_for_timeout(200); shot(pg, f'04-swap-dialog-{tag}.png')
+        orig = [e['id'] for e in pg.evaluate("window.__liftlog.todayPlan().exercises")][1]
+        if tag == 'cover':
+            pg.click('#swap-today'); pg.wait_for_timeout(300)
+            ids = [e['id'] for e in wo(pg)['custom']['exercises']]
+            check(ids[1] == pick_id and orig not in ids, f'{tag}: S4 today only: workout uses {pick_id}')
+            check([e['id'] for e in pg.evaluate("window.__liftlog.todayPlan().exercises")][1] == orig if not wo(pg) else (MEM(pg)['planCustom'].get('5', {}).get('3') is None), f'{tag}: S4 today only: the plan is unchanged')
+        else:
+            pg.click('#swap-forever'); pg.wait_for_timeout(300)
+            pc = MEM(pg)['planCustom'].get('5', {}).get('3', {})
+            check(pc and [e['id'] for e in pc['exercises']][1] == pick_id, f'{tag}: S5 permanently: Wednesday’s plan now has {pick_id}')
+        d = MEM(pg)
+        check(len([s for s in d['sets'] if s['exercise_id'] == orig]) == len([s for s in HDB['sets'] if s['exercise_id'] == orig]), f'{tag}: S6 history stays with the original exercise ({orig})')
+        # ===== 6. Finish → summary =====
+        pg.click('#wo-finish'); pg.wait_for_selector('#summary'); pg.wait_for_timeout(300)
+        sm = pg.inner_text('#summary')
+        check('Workout complete!' in sm and pg.locator('#sum-dur').is_visible(), f'{tag}: F1 summary sheet with Duration')
+        check(pg.inner_text('#sum-work') == '2' and 'working sets' in sm.lower(), f'{tag}: F1 Working sets = 2 (warm-ups not counted): {pg.inner_text("#sum-work")}')
+        check(pg.locator('#sum-vol').is_visible() and re.match(r'^[+−-]?\d+%$', pg.inner_text('#sum-pct').strip()) is not None, f'{tag}: F1 Total volume with % vs last similar workout: {pg.inner_text("#sum-pct")!r}')
+        check(int(pg.inner_text('#sum-prs').replace('★', '').strip()) >= 1, f'{tag}: F1 PRs achieved: {pg.inner_text("#sum-prs")}')
+        shot(pg, f'07-summary-{tag}.png')
+        check(not ca, f'{tag}: no console errors (swap + summary): {ca[:3]}')
+        ctx.close()
+
+        # ===== 4. Empty workout + rest day =====
+        ctx, pg, ca = open_page(b, size, SAT, HIST)
+        check(pg.locator('#hero.rest').count() == 1 and pg.locator('#empty-workout').is_visible() and 'Quick log' in pg.inner_text('#quick-anyway'), f'{tag}: E1 rest day: Empty workout + Quick log')
+        pg.click('#empty-workout'); pg.wait_for_selector('#wo-empty')
+        check(pg.locator('#wo-add-first').is_visible() and tall(pg, '#wo-add-first') and pg.locator('#wo-recent [data-pick]').count() >= 3, f'{tag}: E2 Empty workout: add an exercise (recent ones 1 tap)')
+        pg.click('#wo-recent [data-pick] >> nth=0'); pg.wait_for_timeout(300)
+        check(pg.locator('#workout .set-row2').count() >= 1 and pg.locator('#wo-copy-all').is_visible(), f'{tag}: E3 the exercise gets a full set card')
+        rows(pg).nth(0).locator('[data-done]').click(); pg.wait_for_timeout(300); wr_skip(pg)
+        pg.click('#wo-back'); pg.wait_for_timeout(300)
+        if pg.locator('#lv-leave').is_visible(): pg.click('#lv-leave'); pg.wait_for_timeout(300)
+        check(pg.locator('#hero.live').count() == 1 and 'Resume workout' in pg.inner_text('#start-workout') and pg.locator('#hero-live').is_visible(), f'{tag}: E4 Home shows a green Resume Workout banner')
+        shot(pg, f'10-resume-banner-{tag}.png')
+        check(pg.evaluate("getComputedStyle(document.querySelector('#start-workout')).backgroundColor").startswith('rgb(16, 185, 129'), f'{tag}: E4 Resume button is green')
+        pg.click('#start-workout'); pg.wait_for_selector('#workout:not(.hidden)')
+        check(pg.locator('#workout .set-row2.done').count() == 1, f'{tag}: E5 Resume returns to the workout')
+        pg.click('#wo-finish'); pg.wait_for_selector('#summary')
+        check(not ca, f'{tag}: no console errors (empty workout): {ca[:3]}')
+        ctx.close()
+
+        # ===== 5. Progress › Body / Muscles; Settings = preferences + backups =====
+        ctx, pg, ca = open_page(b, size, WED, HIST)
+        tab(pg, 'history')
+        check(pg.locator('#prog-tabs [data-pt]').count() == 3 and tall(pg, '#prog-tabs [data-pt="body"]'), f'{tag}: B1 Progress has Overview · Body · Muscles tabs (48 px)')
+        pg.click('#prog-tabs [data-pt="body"]'); pg.wait_for_timeout(250)
+        check(pg.locator('#pt-body').is_visible() and pg.locator('#pt-overview').is_hidden() and pg.locator('#bw-input').is_visible() and pg.locator('#meas-row').count() == 1 and pg.locator('#checkin-row').count() == 1, f'{tag}: B2 Body tab: body weight, measurements, daily check-in')
+        for v in ('184', '183'):
+            pg.fill('#bw-input', v); pg.click('#bw-save'); pg.wait_for_timeout(150)
+        bw = MEM(pg)['bodyweight']
+        check(len(bw) == 2 and bw[-1]['weight'] == 183, f'{tag}: B3 body weight saves from Progress › Body ({len(bw)} entries)')
+        check(pg.locator('#body-trend svg').count() >= 1 and pg.locator('#body-trend svg path, #body-trend svg polyline').count() >= 1, f'{tag}: B3 clean SVG trend line')
+        hide_toast(pg); shot(pg, f'05-progress-body-{tag}.png')
+        pg.click('#prog-tabs [data-pt="muscles"]'); pg.wait_for_timeout(250)
+        check(pg.locator('#pt-muscles').is_visible() and pg.locator('#body-map svg').count() >= 1 and pg.locator('#muscle-balance .mb-r').count() >= 10, f'{tag}: M1 Muscles tab: body map + muscle balance')
+        check('½' in pg.inner_text('#pt-muscles') or '0.5' in pg.inner_text('#pt-muscles'), f'{tag}: M2 explains primary 1 set / helpers ½')
+        shot(pg, f'06-progress-muscles-{tag}.png')
+        tab(pg, 'home'); tab(pg, 'history')
+        check(pg.locator('#pt-muscles').is_visible(), f'{tag}: M3 Progress remembers the last sub-tab')
+        tab(pg, 'plan')
+        check(pg.locator('#view-plan #body-map').count() == 0 and pg.locator('#view-plan #muscle-balance').count() == 0, f'{tag}: M4 muscle work moved off Plan')
+        tab(pg, 'settings')
+        check(pg.locator('#view-settings #bw-input').count() == 0 and pg.locator('#view-settings #meas-row').count() == 0 and pg.locator('#export-btn, #backup-btn, [data-export], #csv-btn').count() >= 1, f'{tag}: M5 Settings = preferences + backups (no body tracking)')
+        check(no_overflow(pg) and not ca, f'{tag}: no console errors / overflow (progress): {ca[:3]}')
+        ctx.close()
+finish('e2e_v210')

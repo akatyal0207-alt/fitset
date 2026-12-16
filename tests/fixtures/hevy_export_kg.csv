@@ -1,0 +1,10 @@
+"title","start_time","end_time","description","exercise_title","superset_id","exercise_notes","set_index","set_type","weight_kg","reps","distance_km","duration_seconds","rpe"
+"Upper A","12 Oct 2026, 17:29","12 Oct 2026, 18:41","","Bench Press (Dumbbell)",,"",0,"warmup",30,12,,,
+"Upper A","12 Oct 2026, 17:29","12 Oct 2026, 18:41","","Bench Press (Dumbbell)",,"",1,"normal",60,10,,,8
+"Upper A","12 Oct 2026, 17:29","12 Oct 2026, 18:41","","Bench Press (Dumbbell)",,"",2,"failure",60,9,,,10
+"Upper A","12 Oct 2026, 17:29","12 Oct 2026, 18:41","","Lat Pulldown (Cable)",,"Slow negatives",0,"normal",120,10,,,
+"Upper A","12 Oct 2026, 17:29","12 Oct 2026, 18:41","","Lat Pulldown (Cable)",,"",1,"dropset",90,12,,,
+"Upper A","12 Oct 2026, 17:29","12 Oct 2026, 18:41","","Bicep Curl (Dumbbell)",1,"",0,"normal",25,12,,,
+"Upper A","12 Oct 2026, 17:29","12 Oct 2026, 18:41","","Plank",,"",0,"normal",,,,60,
+"Lower A","14 Oct 2026, 06:05","14 Oct 2026, 07:00","Early one","Romanian Deadlift (Barbell)",,"",0,"normal",155,8,,,
+"Lower A","14 Oct 2026, 06:05","14 Oct 2026, 07:00","Early one","Seated Leg Curl (Machine)",,"",0,"normal",90,12,,,
