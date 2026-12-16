@@ -1,0 +1,661 @@
+<!doctype html>
+<html lang="en" data-theme="dark" class="splashing">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="theme-color" content="#09090b">
+<!-- UPGRADE 5 (v0.4.0): description + Open Graph so shared links preview cleanly -->
+<meta name="description" content="FitSet is a fast, private gym tracker: today's workout with form pictures, a 3-second set logger with voice, rest timer, plate calculator and progress charts. No account. Your data stays on your phone.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://fitset.deed.page/">
+<meta property="og:site_name" content="FitSet">
+<meta property="og:title" content="FitSet: the fastest gym log">
+<meta property="og:description" content="Log a set in 3 seconds, by tap or voice. Weekly plan with form pictures, rest timer, plate calculator and PR charts. No account, works offline, data stays on your phone.">
+<meta property="og:image" content="https://fitset.deed.page/icons/icon-512.png">
+<meta property="og:image:width" content="512">
+<meta property="og:image:height" content="512">
+<meta property="og:image:alt" content="FitSet app icon">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="FitSet: the fastest gym log">
+<meta name="twitter:description" content="Log a set in 3 seconds, by tap or voice. No account. Your data stays on your phone.">
+<link rel="canonical" href="https://fitset.deed.page/">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="FitSet">
+<title>FitSet</title>
+<script>
+/* v3.1.1: catch the browser's install prompt early (it can fire before app.js loads). */
+window.__llInstall = { prompt: null };
+window.addEventListener('beforeinstallprompt', function (e) {
+  e.preventDefault();
+  window.__llInstall.prompt = e;
+  window.dispatchEvent(new Event('ll-install-ready'));
+});
+window.addEventListener('appinstalled', function () {
+  window.__llInstall.prompt = null;
+  window.__llInstall.done = true;
+  window.dispatchEvent(new Event('ll-installed'));
+});
+</script>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/favicon.ico" sizes="any">
+<link rel="icon" type="image/png" sizes="32x32" href="icons/icon-32.png">
+<link rel="icon" type="image/png" sizes="16x16" href="icons/icon-16.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="apple-touch-icon" sizes="167x167" href="icons/apple-touch-icon-167.png">
+<link rel="apple-touch-icon" sizes="152x152" href="icons/apple-touch-icon-152.png">
+<link rel="apple-touch-icon" sizes="120x120" href="icons/apple-touch-icon-120.png">
+<link rel="stylesheet" href="styles.css?v=3.6.0">
+<link rel="stylesheet" href="signin.css?v=3.6.0">
+<script>
+/* Boot guard: never leave a half-loaded app on screen. Runs before anything else and does not depend on app.js or styles.css. */
+(function () {
+  var V = '3.6.0', SS = window.sessionStorage;
+  window.__LL_EXPECT = V;
+  // v3.3.5: installed app (launched from the home screen) -> the intro starts from Android's own splash picture
+  try { if ((window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true) document.documentElement.classList.add('ll-standalone'); } catch (e) {}
+  function ss(k, v) { try { if (v === undefined) return SS.getItem(k); if (v === null) SS.removeItem(k); else SS.setItem(k, v); } catch (e) { return null; } }
+  var errs = window.__llErrors = [];
+  window.addEventListener('error', function (e) { errs.push(String(e.message || e.error || 'error')); });
+  // a new service worker took over (an update): reload once so page + code are the same version
+  if ('serviceWorker' in navigator) {
+    var had = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener('controllerchange', function () {
+      if (!had) { had = true; return; }
+      // v3.3.5: only after the user tapped Check for updates. A new version found on a normal open waits quietly and
+      // applies on the next open (the page itself is network-first, so it is already current); no reload = no blink.
+      if (!ss('ll.upd') || ss('ll.cc')) return; ss('ll.upd', null); ss('ll.cc', '1'); ss('ll.skipSplash', '1'); location.reload();
+    });
+  }
+  // Reset & reload: remove the service worker and cached code. Workouts (IndexedDB + localStorage) are NOT touched.
+  window.__llReset = function () {
+    var jobs = [];
+    try { if (navigator.serviceWorker && navigator.serviceWorker.getRegistrations) jobs.push(navigator.serviceWorker.getRegistrations().then(function (rs) { return Promise.all(rs.map(function (r) { return r.unregister(); })); })); } catch (e) {}
+    try { if (window.caches) jobs.push(caches.keys().then(function (ks) { return Promise.all(ks.filter(function (k) { return k.indexOf('liftlog-v') === 0; }).map(function (k) { return caches.delete(k); })); })); } catch (e) {}
+    var go = function () { location.replace(location.pathname + '?r=' + Date.now()); };
+    Promise.all(jobs).then(go, go); setTimeout(go, 4000);
+  };
+  function showError(why) {
+    if (document.getElementById('boot-error')) return;
+    var d = document.createElement('div'); d.id = 'boot-error'; d.setAttribute('role', 'alert');
+    d.style.cssText = 'position:fixed;inset:0;z-index:2147483646;background:#0f1115;color:#f3f4f6;display:flex;align-items:center;justify-content:center;padding:24px;font:16px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif';
+    d.innerHTML = '<div style="max-width:360px;text-align:center"><div style="font-size:44px">🏋️</div>' +
+      '<h2 style="margin:8px 0 6px;font-size:22px">FitSet didn’t load properly</h2>' +
+      '<p style="margin:0 0 18px;color:#b6bcc8">This usually happens right after an update. Your workouts are safe on this phone. Tap below to fix it.</p>' +
+      '<button id="boot-reset" type="button" style="width:100%;padding:14px 18px;border:0;border-radius:14px;background:linear-gradient(135deg,#ff7a3d,#ff3d7f);color:#fff;font:600 17px system-ui,sans-serif">Reset &amp; reload</button>' +
+      '<details style="margin-top:16px;color:#8a91a0;font-size:12px;text-align:left"><summary>Details</summary><div id="boot-why" style="word-break:break-word;margin-top:6px"></div></details></div>';
+    document.body.appendChild(d);
+    document.getElementById('boot-why').textContent = 'v' + V + ' · ' + why;
+    document.getElementById('boot-reset').onclick = function () { this.textContent = 'Resetting…'; this.disabled = true; window.__llReset(); };
+  }
+  window.__llBootFail = function (why) {
+    why = String(why || errs.join(' | ') || 'unknown');
+    try { console.error('FitSet boot failed:', why); } catch (e) {}
+    // first time in this tab: fix it automatically (clear old code, keep data). If it still fails, show the button.
+    if (!ss('ll.autoreset')) { ss('ll.autoreset', '1'); window.__llReset(); return; }
+    showError(why);
+  };
+  window.addEventListener('load', function () {
+    var waited = 0;
+    function check() {
+      // PILLAR 6: storage opens asynchronously (IndexedDB); app.js sets __llBooting until it is ready (max ~6 s)
+      if (window.__llBooting && !window.__llBootError && waited < 6000) { waited += 100; setTimeout(check, 100); return; }
+      var L = window.__liftlog;
+      if (!L || L.version !== V || window.__llBootError) window.__llBootFail(window.__llBootError || (!L ? 'app did not start' : 'old app code ' + (L.version || '?') + ' with page ' + V));
+      else { ss('ll.autoreset', null); setTimeout(function () { ss('ll.cc', null); }, 5000); }
+    }
+    setTimeout(check, 400);
+  });
+})();
+</script>
+<script>try{var t=(JSON.parse(localStorage.getItem('liftlog.v1'))||{}).settings;if(t&&(t.theme==='light'||(t.theme==='system'&&matchMedia('(prefers-color-scheme: light)').matches)))document.documentElement.dataset.theme='light';if(t&&t.text_size==='large')document.documentElement.dataset.text='large';if(t&&/^(navy|royal|rose|orchid)$/.test(t.accent||''))document.documentElement.dataset.accent=t.accent}catch(e){}if(/(^|\.)deed\.page$/.test(location.hostname))document.documentElement.classList.add('has-badge');</script>
+<style id="splash-css">
+/* v3.3.5 launch intro. Android first shows its own splash (manifest background + the real icon at 128dp, centred).
+   Our first frame is that same picture: the real icon, 128px, dead centre, on #09090b, so the hand-off is invisible.
+   Then one playful move: spring + spin, a glow burst, a ring, a few sparkles, the name bounces in, ONE fade to Home.
+   Opened in a normal browser tab (no native splash) the logo spins in small -> full with blur clearing instead. */
+html.splashing,html.splashing body{background:#09090b}
+#splash{position:fixed;inset:0;z-index:2000;overflow:hidden;margin:0;background:#09090b;color:#f4f4f5;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,system-ui,sans-serif;-webkit-user-select:none;user-select:none;cursor:pointer;opacity:1;visibility:visible;--land:.42s;animation:spFailsafe 2.6s linear forwards}
+#splash .sp-stage{position:absolute;left:50%;top:50%;width:128px;height:128px;margin:-64px 0 0 -64px}
+#splash .sp-glow{position:absolute;left:50%;top:50%;width:320px;height:320px;margin:-160px 0 0 -160px;border-radius:50%;background:radial-gradient(circle closest-side,rgba(62,207,255,.42) 0%,rgba(26,167,224,.16) 45%,rgba(26,167,224,0) 100%);opacity:0;pointer-events:none;animation:spGlow 1.4s ease-out var(--land) both}
+#splash .sp-ring{position:absolute;left:50%;top:50%;width:136px;height:136px;margin:-68px 0 0 -68px;border-radius:50%;border:2px solid rgba(122,240,255,.8);opacity:0;animation:spRing .6s cubic-bezier(.2,.7,.3,1) calc(var(--land) + .04s) both}
+#splash .sp-logo{position:absolute;inset:0;border-radius:28px;overflow:hidden;animation:spIn .9s ease-out both}
+#splash .sp-logo img{display:block;width:128px;height:128px}
+#splash .sp-spark{position:absolute;left:50%;top:50%;width:20px;height:20px;margin:-10px 0 0 -10px;opacity:0;background:radial-gradient(circle,#fff 0%,#bff7ff 45%,#3ecfff 100%);clip-path:polygon(50% 0,61% 39%,100% 50%,61% 61%,50% 100%,39% 61%,0 50%,39% 39%);animation:spSpark .75s cubic-bezier(.15,.8,.3,1) calc(var(--land) + var(--d)) both}
+#splash .sp-word{position:absolute;left:0;right:0;top:calc(50% + 88px);text-align:center;font-size:34px;font-weight:800;letter-spacing:-.04em;line-height:1;opacity:0;animation:spWord .6s ease-out calc(var(--land) + .14s) both}
+#splash .sp-word i{font-style:normal;color:#3ecfff}
+#splash .sp-skip{position:absolute;bottom:calc(28px + env(safe-area-inset-bottom,0px));left:0;right:0;text-align:center;font-size:13px;font-weight:600;color:rgba(244,244,245,.45);letter-spacing:.02em;opacity:0;animation:spHint .4s ease 1s both}
+@keyframes spIn{0%{opacity:0;transform:scale(.28) rotate(-220deg);filter:blur(12px)}45%{opacity:1;transform:scale(1.12) rotate(12deg);filter:blur(1px)}65%{transform:scale(.95) rotate(-4deg);filter:blur(0)}82%{transform:scale(1.03) rotate(1deg)}100%{opacity:1;transform:none;filter:none}}
+@keyframes spPop{0%,28%{transform:none}38%{transform:scale(.86) rotate(-10deg)}68%{transform:scale(1.12) rotate(368deg)}83%{transform:scale(.96) rotate(358deg)}93%{transform:scale(1.02) rotate(361deg)}100%{transform:rotate(360deg)}}
+@keyframes spGlow{0%{opacity:0;transform:scale(.4)}30%{opacity:1;transform:scale(1.12)}100%{opacity:.6;transform:scale(1)}}
+@keyframes spRing{0%{opacity:.9;transform:scale(.85)}100%{opacity:0;transform:scale(2.3)}}
+@keyframes spSpark{0%{opacity:0;transform:translate(0,0) scale(.2) rotate(0)}25%{opacity:1}100%{opacity:0;transform:translate(var(--x),var(--y)) scale(1) rotate(120deg)}}
+@keyframes spWord{0%{opacity:0;transform:translateY(16px) scale(.85)}55%{opacity:1;transform:translateY(-6px) scale(1.06)}78%{transform:translateY(2px) scale(.98)}100%{opacity:1;transform:none}}
+@keyframes spHint{0%{opacity:0}100%{opacity:1}}
+@keyframes spFailsafe{0%,88%{opacity:1;visibility:visible}100%{opacity:0;visibility:hidden;pointer-events:none}}
+/* installed app: start exactly where Android's own splash leaves off (same icon, same size, same spot), hold while it fades, then pop */
+html.ll-standalone #splash{--land:.72s}
+html.ll-standalone #splash .sp-logo{animation:spPop 1.05s ease-in-out both}
+@media (display-mode:standalone){
+  #splash{--land:.72s}
+  #splash .sp-logo{animation:spPop 1.05s ease-in-out both}
+}
+#splash.splash-out,#splash.splash-skip{animation:none;pointer-events:none}
+@media (prefers-reduced-motion:reduce){
+  #splash .sp-glow,#splash .sp-logo,#splash .sp-word,#splash .sp-skip{animation:none;opacity:1;transform:none;filter:none}
+  #splash .sp-glow{opacity:.5}
+  #splash .sp-ring,#splash .sp-spark{display:none}
+  #splash .sp-skip{opacity:.45}
+  #splash{animation:spFailsafe .9s linear forwards}
+  @keyframes spFailsafe{0%,40%{opacity:1;visibility:visible}100%{opacity:0;visibility:hidden;pointer-events:none}}
+}
+</style>
+</head>
+<body>
+<!-- UPGRADE 5: clear message for browsers with JavaScript turned off (styled inline, works even if CSS fails) -->
+<noscript><div class="noscript" role="alert" style="position:fixed;inset:0;z-index:2147483647;display:flex;align-items:center;justify-content:center;padding:24px;background:#0a0b10;color:#f3f5fb;font:16px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;text-align:center">
+  <div style="max-width:380px"><div style="font-size:44px" aria-hidden="true">🏋️</div>
+    <h1 style="margin:8px 0 6px;font-size:22px">FitSet needs JavaScript</h1>
+    <p style="margin:0 0 10px;color:#c6cbdb">FitSet is an offline app that runs in your browser. Please turn on JavaScript (or open this link in Chrome or Safari) to log your workouts.</p>
+    <p style="margin:0;color:#8c93a8;font-size:13px">Your workouts are stored only on this device. Nothing is lost while JavaScript is off.</p></div></div></noscript>
+
+<!-- v3.3.5: launch intro. First frame = Android's own splash (real icon, 128px, centred), then one springy spin, glow, sparkles,
+     the name bounces in, and ONE fade to an already-rendered Home. CSS failsafe hides it if JS fails. -->
+<div id="splash" role="dialog" aria-label="FitSet" aria-modal="true">
+  <div class="sp-glow" aria-hidden="true"></div>
+  <div class="sp-stage" aria-hidden="true">
+    <div class="sp-ring"></div>
+    <i class="sp-spark" style="--x:-92px;--y:-64px;--d:.02s"></i>
+    <i class="sp-spark" style="--x:88px;--y:-78px;--d:.05s"></i>
+    <i class="sp-spark" style="--x:104px;--y:18px;--d:.09s"></i>
+    <i class="sp-spark" style="--x:-100px;--y:30px;--d:.07s"></i>
+    <i class="sp-spark" style="--x:-30px;--y:-108px;--d:.11s"></i>
+    <i class="sp-spark" style="--x:40px;--y:100px;--d:.04s"></i>
+    <i class="sp-spark" style="--x:-62px;--y:92px;--d:.13s"></i>
+    <div class="sp-logo"><img src="data:image/webp;base64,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" width="128" height="128" alt="" decoding="sync" draggable="false"></div>
+  </div>
+  <div class="sp-word">Fit<i>Set</i></div>
+  <div class="sp-skip">Tap to skip</div>
+</div>
+<script>
+/* v3.3.4/3.3.5: one fade, after Home has been painted. Never restart a fade from opacity 1 (that was the extra blink). */
+(function () {
+  var el = document.getElementById('splash');
+  if (!el) return;
+  var done = false, reduce = false, standalone = false, SS = window.sessionStorage;
+  try { reduce = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch (e) {}
+  try { standalone = document.documentElement.classList.contains('ll-standalone'); } catch (e) {}
+  window.__llIntro = { standalone: standalone, reduce: reduce };
+  function ss(k, v) { try { if (v === undefined) return SS.getItem(k); if (v === null) SS.removeItem(k); else SS.setItem(k, v); } catch (e) { return null; } }
+  function unmark() { try { document.documentElement.classList.remove('splashing'); } catch (e) {} }
+  function remove() { unmark(); if (el && el.parentNode) el.parentNode.removeChild(el); }
+  function hide(instant) {
+    if (done) return;
+    done = true;
+    try {
+      var op = 1;
+      try { op = parseFloat(window.getComputedStyle(el).opacity); if (isNaN(op)) op = 1; } catch (e) {}
+      el.style.pointerEvents = 'none';
+      el.setAttribute('aria-hidden', 'true');
+      unmark(); // v3.3.5: page background switches to the theme now, under the fading splash (not after it: that popped)
+      if (instant || op < 0.04) { remove(); return; }
+      el.style.animation = 'none';
+      el.style.transition = 'none';
+      el.style.opacity = String(op);
+      el.style.visibility = 'visible';
+      void el.offsetWidth;
+      el.classList.add('splash-out');
+      el.style.transition = 'opacity .32s ease';
+      el.style.opacity = '0';
+      setTimeout(remove, 380);
+    } catch (e) {
+      try { remove(); } catch (e2) {}
+    }
+  }
+  window.__llHideSplash = hide;
+  // user-started update reload, or a restored back-forward cache: do not replay the intro
+  try { if (ss('ll.skipSplash')) { ss('ll.skipSplash', null); hide(true); return; } } catch (e) {}
+  window.addEventListener('pageshow', function (e) { if (e.persisted) hide(true); });
+  el.addEventListener('click', function () { hide(); });
+  document.addEventListener('keydown', function (e) {
+    if (!done && (e.key === 'Enter' || e.key === ' ' || e.key === 'Escape')) { e.preventDefault(); hide(); }
+  });
+  var t0 = Date.now(), min = reduce ? 550 : (standalone ? 1650 : 1500); // v3.3.5: the installed app holds ~0.3 s while Android's splash fades
+  function maybeHide() {
+    if (done) return;
+    var waited = Date.now() - t0, home = false;
+    try { home = !window.__llBooting && !!window.__llHomeReady; } catch (e) {}
+    if (waited >= min && (home || waited >= 2500)) hide();
+    else setTimeout(maybeHide, 40);
+  }
+  setTimeout(maybeHide, min);
+  setTimeout(function () { if (!done) hide(); setTimeout(function () { if (el && el.parentNode) try { remove(); } catch (e) {} }, 400); }, 3000);
+})();
+</script>
+<div id="app">
+  <!-- HOME -->
+  <section id="view-home" class="view active" aria-label="Home">
+    <!-- v1.0 UI: sticky glass app bar (brand, streak, quick lb/kg, theme) -->
+    <div class="app-bar">
+      <div class="brand" aria-hidden="true"><span class="brand-ic logo"><img src="icons/icon-96.png" alt="" width="34" height="34"></span><b>Fit<span class="brand-log">Set</span></b></div>
+      <div class="top-right">
+        <div id="streak" class="streak-pill" title="Weekly streak"></div>
+        <!-- v3.5.0: search icon → the exercise library search (normal search; Ask FitSet AI row when AI is on) -->
+        <button id="home-search" class="icon-btn home-search" type="button" aria-label="Search exercises and routines"><i data-icon="search"></i></button>
+        <button id="unit-quick" class="unit-quick" type="button" aria-label="Units"><span data-u="lb">lb</span><span data-u="kg">kg</span></button>
+        <button id="theme-btn" class="icon-btn" type="button" aria-label="Switch light or dark theme"><i data-icon="moon"></i></button>
+      </div>
+    </div>
+    <!-- v2.1.0: Quick log is its own screen (Home → Quick log, or from a workout). Same section, "log" view. -->
+    <header class="home-top">
+      <div class="hello-wrap">
+        <div id="today-date" class="kicker"></div>
+        <h1 id="hello" class="hello">Let’s train</h1>
+      </div>
+    </header>
+    <div class="launch">
+    <div id="nudge" class="nudge hidden" role="status"></div>
+    <div id="look-card" class="look-card hidden" role="region" aria-label="Choose your look"></div>
+    <!-- UPGRADE 1: backup reminder -->
+    <div id="backup-banner" class="backup-banner hidden" role="region" aria-label="Backup reminder"></div>
+    <!-- v2.1.0 launchpad: 1 Today's workout · 2 weekly goal + streak · 3 previous workout -->
+    <div id="hero" class="hero"></div>
+    <!-- v3.4.0: Bodyweight, Dumbbell, Stretching, Pain relief — always on Home, plain labels -->
+    <div id="start-paths" class="start-paths" role="region" aria-label="What do you want to do?"></div>
+    <!-- v2.4.0: Quick log any exercise opens a bottom drawer (1 tap) -->
+    <div id="ql-launch" class="ql-launch"></div>
+    <!-- v3.5.0: AI diet chart bar (hidden until FitSet AI is configured) -->
+    <div id="diet-launch" class="ql-launch diet-launch"></div>
+    <!-- v3.6.0 item 8: progress from finished workouts on this phone (top sets of the main lifts, weekly volume) -->
+    <div id="progress-strip" class="prog-strip" role="region" aria-label="Your progress"></div>
+    <div id="dash" class="dash" aria-label="Previous workout"></div>
+    <div id="week-strip" class="week-strip" role="group" aria-label="Weekly goal and streak"></div>
+    <!-- v2.4.0: what to focus on next (coach targets, muscles that got less work) -->
+    <div id="focus" class="focus-card" role="region" aria-label="Focus next"></div>
+    <div id="install-card" class="install-card hidden" role="region" aria-label="Add to Home Screen"></div>
+    </div>
+    <!-- v2.4.0: Quick log drawer (bottom sheet over the launchpad; phone Back / Esc / scrim / ✕ closes it) -->
+    <div id="ql-scrim" class="ql-scrim" aria-hidden="true"></div>
+    <div id="ql-drawer" class="ql-drawer" role="dialog" aria-modal="true" aria-labelledby="ql-title">
+    <header class="ql-bar"><span class="ql-grab" aria-hidden="true"></span><h2 id="ql-title">Quick log</h2><small class="ql-sub">Any exercise · tap or speak</small><button class="icon-btn ql-x" data-back type="button" aria-label="Close quick log"><i data-icon="x"></i></button></header>
+    <div class="logpad">
+
+    <div class="card logger-card">
+      <!-- v1.1.0 FEATURE 5: the routine you started, exercise by exercise -->
+      <div id="rt-strip" class="rt-strip hidden" aria-label="Routine queue"></div>
+      <div class="chips-wrap"><div id="chips" class="chips" role="list"></div></div>
+      <div class="add-row">
+        <i data-icon="search" class="add-ico"></i>
+        <input id="new-ex" type="text" placeholder="Type an exercise…" autocomplete="off" autocapitalize="words" enterkeyhint="done" aria-label="Add or find an exercise">
+        <div id="ex-suggest" class="suggest hidden"></div>
+      </div>
+      <div id="logger" class="logger">
+        <div class="cur-row"><button id="cur-ex" class="cur-ex" title="Open chart" type="button">Pick an exercise</button>
+          <button id="ex-info" class="icon-btn ex-info hidden" type="button" aria-label="Exercise details: muscles, equipment and form cues"><i data-icon="info"></i></button></div>
+        <!-- v1.1.0 FEATURE 3: Link Superset (A1 → A2, rest after the round) -->
+        <div class="ss-row"><button id="ss-link" class="ss-toggle" type="button" aria-pressed="false"><i data-icon="layers"></i><span>Link Superset</span><i class="sw-dot" aria-hidden="true"></i></button></div>
+        <div id="ss-strip" class="ss-strip hidden" aria-live="polite"></div>
+        <!-- UPGRADE 4: previous set reference + Copy Last -->
+        <div id="last-ref" class="last-ref hidden"><span id="last-ref-t" class="lr-t"></span><button id="copy-last" class="pill-btn copy-btn" type="button"><i data-icon="copy"></i>Copy last</button></div>
+        <!-- v1.1.0 FEATURE 1: what to beat today -->
+        <div id="target-line" class="target-line hidden" role="group"></div>
+        <div id="prev-line" class="prev-line hidden"></div>
+        <!-- PILLAR 3: progressive overload nudge -->
+        <div id="progress-badge" class="progress-badge hidden" role="status" aria-live="polite"></div>
+        <div class="steppers">
+          <div class="stepper">
+            <div class="label">Weight <span class="unit-label">lb</span><button id="plate-inline" class="plate-pill" type="button" aria-label="Plates and warm-up: plates per side for this weight, and warm-up sets"><i data-icon="disc"></i>Plates / Warm-up</button></div>
+            <div class="row">
+              <button class="step" data-f="weight" data-d="-1" aria-label="Less weight" type="button">−</button>
+              <input id="weight" class="val" type="number" inputmode="decimal" step="any" min="0" value="0" aria-label="Weight">
+              <button class="step" data-f="weight" data-d="1" aria-label="More weight" type="button">+</button>
+            </div>
+          </div>
+          <div class="stepper">
+            <div class="label" id="reps-label">Reps</div>
+            <div class="row">
+              <button class="step" data-f="reps" data-d="-1" aria-label="Fewer reps" type="button">−</button>
+              <input id="reps" class="val" type="number" inputmode="numeric" min="0" value="0" aria-label="Reps">
+              <button class="step" data-f="reps" data-d="1" aria-label="More reps" type="button">+</button>
+            </div>
+          </div>
+        </div>
+        <button id="hold-btn" class="pill-btn hold-btn hidden" type="button"><i data-icon="clock"></i>Hold timer</button>
+        <!-- v1.1.0 FEATURE 4: queued warm-up sets -->
+        <div id="wuq" class="wuq hidden" role="status" aria-live="polite"></div>
+        <div class="tool-row">
+          <button id="plates-btn" class="pill-btn" type="button"><i data-icon="disc"></i>Plates</button>
+          <button id="wu-calc-btn" class="pill-btn" type="button"><i data-icon="flame"></i>Warm-up sets</button>
+          <button id="ex-rest-btn" class="pill-btn hidden" type="button"><i data-icon="clock"></i>Rest</button>
+        </div>
+        <!-- UPGRADE 4: set type (warm-ups don't count toward volume, 1RM or PRs) -->
+        <div class="set-type" id="set-type" role="radiogroup" aria-label="Set type">
+          <button type="button" role="radio" data-k="" aria-checked="true" class="on">Normal</button>
+          <button type="button" role="radio" data-k="warmup" aria-checked="false"><b class="k-w">W</b>Warm-up</button>
+          <button type="button" role="radio" data-k="failure" aria-checked="false"><b class="k-f">F</b>Failure</button>
+          <button type="button" role="radio" data-k="drop" aria-checked="false"><b class="k-d">D</b>Drop</button>
+        </div>
+        <!-- PILLAR 3: optional RPE / RIR -->
+        <div id="effort-wrap" class="effort-wrap hidden"></div>
+        <div class="actions">
+          <button id="log-btn" class="primary" type="button"><i data-icon="check"></i>Log set</button>
+          <button id="same-btn" class="secondary" type="button">Same again</button>
+          <button id="mic-btn" class="mic hidden" aria-label="Speak a set (tap or hold)" aria-pressed="false" type="button"><i data-icon="mic"></i></button>
+        </div>
+        <div class="hint" id="mic-hint" aria-live="polite"></div>
+        <!-- v1.1.0 FEATURE 6: notes that stay with this exercise -->
+        <details id="ex-notes" class="ex-notes hidden"><summary><i data-icon="info"></i><span>Notes</span><small id="ex-note-peek"></small></summary>
+          <textarea id="ex-note" rows="3" maxlength="1000" placeholder="Seat height 4, grip just outside the rings, pause at the bottom…" aria-label="Notes for this exercise"></textarea>
+          <small class="fine">Saved on this phone with this exercise. Shows again next time.</small></details>
+      </div>
+      <!-- UPGRADE 3: voice confirmation pill (Confirm / Edit before anything is saved) -->
+      <div id="voice-card" class="voice-card hidden" role="status" aria-live="polite"></div>
+    </div>
+
+    <div class="sec-head today-head">
+      <h3>Today’s sets</h3>
+      <div class="top-actions">
+        <div id="session-clock" class="sess-clock hidden" title="Workout time">0:00</div>
+        <button id="finish-btn" class="pill-btn hidden" type="button">Finish</button>
+        <button id="undo-btn" class="pill-btn" disabled aria-label="Undo last set" type="button"><i data-icon="undo"></i>Undo</button>
+      </div>
+    </div>
+    <div id="last-session" class="last">Ready when you are</div>
+    <div id="today" class="today"></div>
+    <!-- today's plan for reference while quick logging -->
+    <div id="today-plan" class="today-plan"></div>
+    <div id="peek" class="peek"></div>
+    </div>
+    </div>
+  </section>
+
+  <!-- PLAN -->
+  <section id="view-plan" class="view" aria-label="Plan">
+    <header class="subbar"><button class="icon-btn" data-back type="button" aria-label="Back"><i data-icon="back"></i></button><h2>Your plan</h2><button class="icon-btn" data-home type="button" aria-label="Home"><i data-icon="home"></i></button></header>
+    <div class="card plan-len">
+      <div class="pl-top"><b id="plan-len-label"></b><small id="plan-len-blurb"></small></div>
+      <div class="seg" id="plan-seg2" role="group" aria-label="Days per week"></div>
+    </div>
+    <div id="block-card" class="block-card" role="region" aria-label="Training block" aria-live="polite"></div>
+    <div id="week-plan" class="week-plan"></div>
+    <!-- v3.5.0: saved AI diet chart (only when one is saved) -->
+    <div id="diet-plan-card" class="diet-plan-card"></div>
+    <!-- v3.4.0: Mobility & Recovery sits under the week, not under the library search -->
+    <button type="button" class="mob-entry" id="mob-entry" aria-label="Mobility and Recovery: ease stiffness, fix posture">
+      <span class="mob-entry-ic" aria-hidden="true"><i data-icon="stretch"></i></span>
+      <span class="mob-entry-t"><b>Mobility &amp; Recovery</b><small>Ease stiffness, fix posture</small></span>
+      <span class="mob-entry-chev" aria-hidden="true"><i data-icon="right"></i></span>
+    </button>
+    <!-- v1.1.0 FEATURE 5: routine builder -->
+    <!-- v2.0.0: ready programs + a local program builder -->
+    <div class="sec-head"><h3>Programs</h3><small>ready-made or built for you</small></div>
+    <div id="programs" class="programs"></div>
+    <div class="sec-head"><h3>My routines</h3><button id="rt-new" class="pill-btn" type="button"><i data-icon="plus"></i>New</button></div>
+    <div id="routines" class="routines"></div>
+    <div class="sec-head"><h3>Exercise library</h3><small id="lib-count"></small></div>
+    <div class="add-row" id="lib-search-row"><i data-icon="search" class="add-ico"></i><input id="lib-search" type="search" placeholder="Search exercises, muscles or problems (e.g. frozen shoulder)…" dir="auto" autocomplete="off" aria-label="Search exercises"><button type="button" class="ai-mic hidden" id="lib-mic" aria-label="Speak your search" aria-pressed="false"><i data-icon="mic"></i></button></div>
+    <p class="ai-mic-hint" id="lib-mic-hint" aria-live="polite"></p>
+    <!-- v3.5.0: Ask FitSet AI row for sentence-like queries; normal results below are unchanged -->
+    <div id="lib-ai" class="lib-ai" aria-live="polite"></div>
+    <div id="lib-chips" class="chips lib-chips"></div>
+    <div id="lib-help" class="chips lib-chips lib-help hidden" hidden aria-hidden="true"></div>
+    <div id="lib-filters" class="lib-filters" role="group" aria-label="Filter exercises"></div>
+    <p id="lib-result" class="fine lib-result" role="status" aria-live="polite"></p>
+    <div id="lib-list" class="lib-list"></div>
+  </section>
+
+
+  <!-- v3.4.0: Bodyweight or Dumbbell starter (preview + start, existing exercises only) -->
+  <section id="view-path" class="view" aria-label="Start a workout">
+    <header class="subbar"><button class="icon-btn" data-back type="button" aria-label="Back"><i data-icon="back"></i></button><h2 id="path-title">Start a workout</h2><button class="icon-btn" data-home type="button" aria-label="Home"><i data-icon="home"></i></button></header>
+    <div id="path-body" class="mob-body"></div>
+  </section>
+
+  <!-- v3.3.2: Mobility & Recovery (dedicated screen, opened from the card under the library) -->
+  <section id="view-mobility" class="view" aria-label="Mobility and Recovery">
+    <header class="subbar"><button class="icon-btn" data-back type="button" aria-label="Back"><i data-icon="back"></i></button><h2 id="mob-title">Mobility &amp; Recovery</h2><button class="icon-btn" data-home type="button" aria-label="Home"><i data-icon="home"></i></button></header>
+    <div id="mob-body" class="mob-body"></div>
+  </section>
+
+  <!-- v3.5.0: AI diet chart screen -->
+  <section id="view-diet" class="view" aria-label="Diet chart">
+    <header class="subbar"><button class="icon-btn" data-back type="button" aria-label="Back"><i data-icon="back"></i></button><h2>Diet chart</h2><button class="icon-btn" data-home type="button" aria-label="Home"><i data-icon="home"></i></button></header>
+    <div id="diet-body" class="mob-body"></div>
+  </section>
+
+  <!-- HISTORY -->
+  <section id="view-history" class="view" aria-label="Progress">
+    <header class="subbar"><button class="icon-btn" data-back type="button" aria-label="Back"><i data-icon="back"></i></button><h2>Progress</h2><button class="icon-btn" data-home type="button" aria-label="Home"><i data-icon="home"></i></button></header>
+    <!-- v2.1.0: every chart and body metric lives under Progress -->
+    <div class="seg prog-tabs" id="prog-tabs" role="tablist" aria-label="Progress sections"><button type="button" role="tab" data-pt="overview" aria-selected="true" class="on">Overview</button><button type="button" role="tab" data-pt="body" aria-selected="false">Body</button><button type="button" role="tab" data-pt="muscles" aria-selected="false">Muscles</button></div>
+    <div id="pt-overview" class="pt-panel" role="tabpanel" aria-label="Overview">
+    <!-- v2.0.0: progress overview for a time range -->
+    <div class="seg small prog-range" id="prog-range" role="group" aria-label="Time range"><button data-r="7d" type="button">7D</button><button data-r="30d" type="button">30D</button><button data-r="90d" type="button">90D</button><button data-r="6m" type="button">6M</button><button data-r="1y" type="button">1Y</button><button data-r="all" type="button">All</button></div>
+    <p id="prog-span" class="fine prog-span" aria-live="polite"></p>
+    <div id="hist-stats" class="stat-row four"></div>
+    <div id="prog-over" class="prog-over"></div>
+    <div class="sec-head"><h3>History</h3><small>lifts · workouts · calendar</small></div>
+    <div class="seg" id="hist-seg">
+      <button data-v="lifts" class="on" type="button">Lifts</button>
+      <button data-v="sessions" type="button">Sessions</button>
+      <button data-v="cal" type="button">Calendar</button>
+    </div>
+    <div id="hist-lifts"></div>
+    <div id="hist-sessions" class="hidden"></div>
+    <div id="hist-cal" class="hidden"></div>
+    </div>
+    <div id="pt-body" class="pt-panel hidden" role="tabpanel" aria-label="Body">
+    <div id="body-trend" class="body-trend"></div>
+    <div class="card settings body-card" id="body-card">
+      <div class="set-row col"><span>Body weight<small>optional · stays on this phone</small></span>
+        <div class="bw-row">
+          <input id="bw-input" type="number" inputmode="decimal" step="any" min="0" placeholder="Weight" aria-label="Body weight">
+          <button id="bw-save" class="secondary small" type="button">Log</button>
+        </div>
+        <div id="bw-hist" class="bw-hist"></div>
+      </div>
+      <!-- v1.1.0 FEATURE 8: measurements + daily check-ins -->
+      <div class="set-row col" id="meas-row"><span>Measurements<small>optional · tape measure, same spot each time</small></span>
+        <div class="meas-grid" id="meas-grid">
+          <label>Waist<span><input id="m-waist" type="number" inputmode="decimal" step="any" min="0"><em class="meas-u">in</em></span></label>
+          <label>Chest<span><input id="m-chest" type="number" inputmode="decimal" step="any" min="0"><em class="meas-u">in</em></span></label>
+          <label>Arms<span><input id="m-arms" type="number" inputmode="decimal" step="any" min="0"><em class="meas-u">in</em></span></label>
+          <label>Thighs<span><input id="m-thighs" type="number" inputmode="decimal" step="any" min="0"><em class="meas-u">in</em></span></label>
+        </div>
+        <div class="meas-act"><div class="seg inline" id="meas-unit" role="group" aria-label="Measurement unit"><button data-v="in" type="button">in</button><button data-v="cm" type="button">cm</button></div>
+          <button id="meas-save" class="secondary small" type="button">Save</button></div>
+        <div id="meas-trend" class="meas-trend" aria-live="polite"></div>
+      </div>
+      <div class="set-row col" id="checkin-row"><span>Daily check-in<small>today · tap what you did</small></span>
+        <div class="ci-list" id="ci-list">
+          <label class="ci-item"><span>Protein goal hit</span><span class="switch"><input type="checkbox" id="ci-protein" data-ci="protein" aria-label="Protein goal hit today"><i></i></span></label>
+          <label class="ci-item"><span>Creatine taken</span><span class="switch"><input type="checkbox" id="ci-creatine" data-ci="creatine" aria-label="Creatine taken today"><i></i></span></label>
+          <label class="ci-item"><span>Hydration goal</span><span class="switch"><input type="checkbox" id="ci-water" data-ci="water" aria-label="Hydration goal hit today"><i></i></span></label>
+        </div>
+        <div id="ci-week" class="ci-week" aria-label="Last 7 days"></div>
+      </div>
+    </div>
+    </div>
+    <div id="pt-muscles" class="pt-panel hidden" role="tabpanel" aria-label="Muscles">
+    <div class="sec-head"><h3>This week’s muscle work</h3><small>main muscle 1 set · helpers ½</small></div>
+    <div class="card heatmap">
+      <!-- PILLAR 4: front/back body heatmap -->
+      <div id="body-map" class="body-map"></div>
+      <div id="heatmap"></div>
+      <!-- v2.0.0: muscle balance: what got less this week, 4-week trend -->
+      <div id="muscle-balance" class="muscle-balance"></div>
+    </div>
+    </div>
+  </section>
+
+  <!-- LIFT DETAIL -->
+  <section id="view-lift" class="view" aria-label="Lift chart">
+    <header class="subbar"><button class="icon-btn" data-back type="button" aria-label="Back"><i data-icon="back"></i></button><h2 id="lift-title"></h2><button class="icon-btn" data-home type="button" aria-label="Home"><i data-icon="home"></i></button></header>
+    <!-- PILLAR 3: metric tabs -->
+    <div class="seg tabs3" id="metric-seg" role="tablist" aria-label="Chart metric">
+      <button data-v="top" role="tab" aria-selected="false" aria-controls="chart" id="tab-top" tabindex="-1" type="button">Max Weight</button>
+      <button data-v="e1rm" role="tab" aria-selected="true" aria-controls="chart" id="tab-e1rm" class="on" type="button">e1RM</button>
+      <button data-v="vol" role="tab" aria-selected="false" aria-controls="chart" id="tab-vol" tabindex="-1" type="button">Session Volume</button>
+    </div>
+    <p class="fine metric-cap" id="metric-cap" aria-live="polite"></p>
+    <div id="lift-hl" class="pr-hl hidden" role="status"></div>
+    <div class="card chart-card">
+      <div id="chart-summary" class="chart-summary"></div>
+      <div id="chart" role="tabpanel" aria-label="Lift chart. Tap to expand"></div>
+      <button id="chart-expand" class="pill-btn chart-expand" type="button" aria-label="Expand the chart to full screen (pinch to zoom)"><i data-icon="expand"></i>Expand · pinch to zoom</button>
+    </div>
+    <div id="lift-records" class="lift-records"></div>
+    <div class="seg small" id="range-seg">
+      <button data-v="30" type="button">1M</button>
+      <button data-v="91" class="on" type="button">3M</button>
+      <button data-v="182" type="button">6M</button>
+      <button data-v="365" type="button">1Y</button>
+      <button data-v="0" type="button">All</button>
+    </div>
+    <div class="sec-head"><h3>Sessions</h3></div>
+    <div id="lift-sessions"></div>
+  </section>
+
+  <!-- SESSION DETAIL -->
+  <section id="view-session" class="view" aria-label="Session">
+    <header class="subbar"><button class="icon-btn" data-back type="button" aria-label="Back"><i data-icon="back"></i></button><h2 id="session-title"></h2><button class="icon-btn" data-home type="button" aria-label="Home"><i data-icon="home"></i></button></header>
+    <div id="session-body"></div>
+  </section>
+
+  <!-- SETTINGS -->
+  <section id="view-settings" class="view" aria-label="Settings">
+    <header class="subbar"><button class="icon-btn" data-back type="button" aria-label="Back"><i data-icon="back"></i></button><h2>Settings</h2><button class="icon-btn" data-home type="button" aria-label="Home"><i data-icon="home"></i></button></header>
+    <div id="backup-banner-s" class="backup-banner hidden" role="region" aria-label="Backup reminder"></div>
+    <div class="set-group">Backups</div>
+    <div class="bk-card" id="bk-card" role="region" aria-label="Backup status" aria-live="polite"></div>
+    <div class="set-group">Training</div>
+    <div class="card settings">
+      <div class="set-row col"><span>Days per week<small>Today’s workout follows this plan.</small></span>
+        <div class="seg wrap" id="plan-seg"></div></div>
+      <div class="set-row"><span>Units</span>
+        <div class="seg inline" id="unit-seg"><button data-v="lb" type="button">lb</button><button data-v="kg" type="button">kg</button></div></div>
+      <div class="set-row"><span>Rest timer<small>default for every exercise · starts by itself after each set</small></span>
+        <div class="mini-step"><button data-s="rest" data-d="-15" type="button" aria-label="Shorter rest">−</button><b id="rest-val">90s</b><button data-s="rest" data-d="15" type="button" aria-label="Longer rest">+</button></div></div>
+      <div class="set-row hidden" id="rest-own-row"><span>Own rest times<small id="rest-own"></small></span>
+        <button id="rest-reset" class="pill-btn" type="button">Use default for all</button></div>
+      <div class="set-row col"><span>Weekly goal<small><b id="target-val">3</b> workouts a week · fills the ring on Home and sets your streak</small></span>
+        <div class="seg goal-seg" id="goal-seg" role="radiogroup" aria-label="Workouts per week"><button type="button" role="radio" data-v="1" aria-checked="false" aria-label="1 workout a week">1</button><button type="button" role="radio" data-v="2" aria-checked="false" aria-label="2 workouts a week">2</button><button type="button" role="radio" data-v="3" aria-checked="false" aria-label="3 workouts a week">3</button><button type="button" role="radio" data-v="4" aria-checked="false" aria-label="4 workouts a week">4</button><button type="button" role="radio" data-v="5" aria-checked="false" aria-label="5 workouts a week">5</button><button type="button" role="radio" data-v="6" aria-checked="false" aria-label="6 workouts a week">6</button><button type="button" role="radio" data-v="7" aria-checked="false" aria-label="7 workouts a week">7</button></div></div>
+      <div class="set-row"><span>Goal &amp; level<small id="goal-line"></small></span>
+        <button id="redo-onboard" class="pill-btn" type="button">Change</button></div>
+      <div class="set-row col"><span>Progression coach<small>how fast suggestions add weight · always optional, never medical advice</small></span>
+        <div class="seg inline wrap" id="prog-seg" role="group" aria-label="Progression style"><button data-v="off" type="button">Off</button><button data-v="conservative" type="button">Careful</button><button data-v="normal" type="button">Normal</button><button data-v="aggressive" type="button">Faster</button></div></div>
+      <div class="set-row col"><span>Effort tracking<small>optional RPE (6–10) or reps in reserve (0–4) on working sets</small></span>
+        <div class="seg inline" id="effort-seg" role="group" aria-label="Effort tracking"><button data-v="off" type="button">Off</button><button data-v="rpe" type="button">RPE</button><button data-v="rir" type="button">RIR</button></div></div>
+    </div>
+    <div class="set-group">App</div>
+    <div class="card settings">
+      <div class="set-row" id="install-row"><span>Add to Home Screen<small id="install-note">Keep FitSet on your phone like other apps</small></span>
+        <button id="install-btn" class="pill-btn" type="button">Add</button></div>
+      <div class="set-row col"><span>Theme<small>System follows your phone's dark mode</small></span>
+        <div class="seg inline three" id="theme-seg" role="group" aria-label="Theme"><button data-v="dark" type="button">Dark</button><button data-v="light" type="button">Light</button><button data-v="system" type="button">System</button></div></div>
+      <div class="set-row col"><span>You<small>sets who demonstrates the exercises</small></span>
+        <div class="seg inline three" id="gender-seg" role="radiogroup" aria-label="You"><button data-v="f" type="button" role="radio">Female</button><button data-v="m" type="button" role="radio">Male</button><button data-v="x" type="button" role="radio">Not set</button></div></div>
+      <div class="set-row col"><span>Colour theme<small id="accent-note">any theme works with any choice above</small></span>
+        <div class="accent-grid" id="accent-grid" role="radiogroup" aria-label="Colour theme"></div>
+        <button type="button" class="link-btn hidden" id="accent-match">Match my look</button></div>
+      <div class="set-row col"><span>Text size<small>makes all text and buttons a little bigger</small></span>
+        <div class="seg inline" id="text-seg" role="radiogroup" aria-label="Text size"><button data-v="standard" type="button" role="radio">Standard</button><button data-v="large" type="button" role="radio">Large</button></div></div>
+      <div class="set-row"><span>Vibrate on set done<small>a short buzz on your phone</small></span>
+        <label class="switch"><input type="checkbox" id="haptic-on" aria-label="Vibrate on set done"><i></i></label></div>
+      <div class="set-row"><span>Chime when rest ends<small>a soft sound at 0:00</small></span>
+        <label class="switch"><input type="checkbox" id="sound-on" aria-label="Chime when rest ends"><i></i></label></div>
+      <div class="set-row"><span>Rest timer on lock screen<small id="lock-note"></small></span>
+        <label class="switch"><input type="checkbox" id="lock-on" aria-label="Rest timer on lock screen"><i></i></label></div>
+      <div class="set-row"><span>Reminder<small>nudge me after a gap</small></span>
+        <label class="switch"><input type="checkbox" id="nudge-on" aria-label="Reminder"><i></i></label></div>
+      <div class="set-row"><span>Remind after<small>days without a workout</small></span>
+        <div class="mini-step"><button data-s="nudge" data-d="-1" type="button" aria-label="Fewer days">−</button><b id="nudge-val">3</b><button data-s="nudge" data-d="1" type="button" aria-label="More days">+</button></div></div>
+      <div class="set-row"><span>Phone notification<small id="notif-status"></small></span>
+        <button id="notif-btn" class="pill-btn" type="button">Allow</button></div>
+    </div>
+    <div class="set-group">Account</div>
+    <div class="card settings" id="account-card"></div>
+    <div class="set-group">Data</div>
+    <div class="card settings">
+      <div class="set-row"><span>Export all sets<small>CSV file for a spreadsheet</small></span>
+        <button id="export-btn" class="pill-btn" type="button">Export CSV</button></div>
+      <div class="set-row"><span>Switching from Strong or Hevy?<small>Import their CSV export. Adds to your history, never replaces it.</small></span>
+        <button id="import-csv" class="pill-btn" type="button">Import CSV</button>
+        <input id="import-csv-file" type="file" accept=".csv,text/csv,text/comma-separated-values,text/plain" class="hidden"></div>
+      <div class="set-row"><span>Move to a new phone<small>A QR code opens FitSet there; your backup file carries the data. Nothing is uploaded.</small></span>
+        <button id="move-phone" class="pill-btn" type="button">Show how</button></div>
+      <div class="set-row"><span>Full backup<small id="backup-last">everything, including your plan</small></span>
+        <div class="btn-pair">
+          <button id="export-json" class="pill-btn" type="button">Export</button>
+          <button id="import-json" class="pill-btn" type="button">Import</button>
+          <input id="import-file" type="file" accept="application/json,.json,.csv,text/csv" class="hidden"></div></div>
+      <div class="set-row"><span>Storage protection<small id="persist-status" aria-live="polite">Checking…</small></span><button id="persist-btn" class="pill-btn hidden" type="button">Enable protection</button></div>
+      <div class="set-row"><span>Stored in<small id="storage-status">Checking…</small></span></div>
+      <!-- PILLAR 2: rolling local snapshots -->
+      <div class="set-row col"><span>Automatic backups<small>saved on this phone every day you train, after each workout and before imports, restores and big deletes · kept 14 days</small></span>
+        <div id="snap-list" class="snap-list" aria-live="polite"></div>
+        <button id="snap-now" class="pill-btn" type="button">Save a snapshot now</button></div>
+      <div class="set-row"><span>My exercises<small id="ex-count"></small></span>
+        <button id="manage-ex" class="pill-btn" type="button">Rename / delete</button></div>
+      <div class="set-row"><span>Time zone<small id="tz-status" aria-live="polite">Checking…</small></span><button id="tz-btn" class="pill-btn" type="button">Change</button></div>
+      <div class="set-row"><span>App version<small id="upd-status">FitSet v3.6.0</small></span>
+        <button id="update-btn" class="pill-btn" type="button">Check for updates</button></div>
+      <div class="set-row"><span>Erase everything<small>a snapshot is saved first</small></span>
+        <button id="wipe-btn" class="danger small" type="button">Erase</button></div>
+    </div>
+    <p class="fine center">FitSet keeps your data on this phone only. No account, no cloud. Export a backup now and then. <span id="ver"></span><br>Exercise pictures: free-exercise-db (public domain).</p>
+  </section>
+</div>
+
+<div class="navwrap">
+  <nav class="tabs" aria-label="Main">
+    <button data-tab="home" class="on" type="button" aria-label="Home"><i data-icon="home"></i><span>Home</span></button>
+    <button data-tab="plan" type="button" aria-label="Plan"><i data-icon="calendar"></i><span>Plan</span></button>
+    <button data-tab="history" type="button" aria-label="Progress"><i data-icon="chart"></i><span>Progress</span></button>
+    <button data-tab="settings" type="button" aria-label="Settings"><i data-icon="sliders"></i><span>Settings</span></button>
+  </nav>
+</div>
+
+<div id="rest-bar" class="rest-bar hidden" role="timer" aria-label="Rest timer">
+  <!-- v2.1.0 dock above the tabs: tap the time for the full timer; −15s / +30s / Pause-Resume / Skip -->
+  <!-- v3.6.0 item 1: docked right on top of the tabs everywhere outside a workout; ▾ minimizes it to a small chip -->
+  <div class="rb-top"><button id="rest-open" class="rest-open" type="button" aria-label="Open the full rest timer"><span class="rb-ring" id="rb-ring"></span><span class="rest-mid"><span id="rest-label" class="rest-label">Rest</span><span id="rest-time" class="rest-time">1:30</span></span></button><div id="rb-presets" class="rest-presets mini" role="group" aria-label="Restart rest at"></div><button id="rest-min" class="rest-min" type="button" aria-label="Minimize the rest timer" title="Minimize"><i data-icon="down"></i></button></div>
+  <button id="rest-minus" class="pill-btn" type="button" aria-label="15 seconds less">−15s</button>
+  <button id="rest-add" class="pill-btn" type="button" aria-label="30 seconds more">+30s</button>
+  <button id="rest-pause" class="pill-btn" type="button" data-rest-pause aria-pressed="false" aria-label="Pause rest timer">Pause</button>
+  <button id="rest-skip" class="pill-btn" type="button">Skip</button>
+</div>
+<button id="rest-chip" class="rest-chip hidden" type="button" aria-label="Rest timer, minimized. Show it"><span class="rc-ring" id="rc-ring"></span><b id="rc-time" class="rc-time">1:30</b><i data-icon="down" class="rc-up"></i></button>
+
+<div id="sheet" class="sheet hidden" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+  <div class="sheet-inner">
+    <header class="sheet-head"><button class="icon-btn" id="sheet-back" type="button" aria-label="Back"><i data-icon="back"></i></button><h3 id="sheet-title"></h3><button class="icon-btn" data-home type="button" aria-label="Home"><i data-icon="home"></i></button></header>
+    <div class="sheet-body" id="sheet-inner"></div>
+  </div>
+</div>
+
+<div id="workout" class="workout hidden" role="dialog" aria-modal="true" aria-label="Workout"></div>
+<div id="viewer" class="viewer hidden" role="dialog" aria-modal="true" aria-label="Exercise picture"></div>
+<div id="chartview" class="chartview hidden" role="dialog" aria-modal="true" aria-label="Lift chart, full screen"></div>
+<div id="account-gate" class="hidden" role="dialog" aria-modal="true" aria-labelledby="ll-acc-title"></div>
+<div id="onboard" class="onboard hidden" role="dialog" aria-modal="true" aria-labelledby="onboard-title"></div>
+<div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+<div id="pr-burst" class="pr-burst hidden" role="button" tabindex="-1" aria-label="New PR. Tap to see the chart">New PR!</div>
+<canvas id="confetti" class="confetti hidden" aria-hidden="true"></canvas>
+
+<script src="exlib.js?v=3.6.0"></script>
+<script src="posture.js?v=3.6.0"></script>
+<script src="plan.js?v=3.6.0"></script>
+<script src="core.js?v=3.6.0"></script>
+<script src="store.js?v=3.6.0"></script>
+<script src="firebase-config.js?v=3.6.0"></script>
+<script src="auth-core.js?v=3.6.0"></script>
+<script src="firebase-loader.js?v=3.6.0"></script>
+<script src="auth.js?v=3.6.0"></script>
+<script src="usage.js?v=3.6.0"></script>
+<script src="signin-ui.js?v=3.6.0"></script>
+<script src="ai.js?v=3.6.0"></script>
+<script src="app.js?v=3.6.0"></script>
+</body>
+</html>
