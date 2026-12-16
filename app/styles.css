@@ -2212,3 +2212,14 @@ html.kb-open .rest-chip{visibility:hidden;pointer-events:none}
 /* item 3: in-progress workout row in History → Sessions */
 .sess-open{border-color:color-mix(in srgb,var(--accent) 45%,var(--line))}
 .ip-tag{display:inline-block;margin-left:6px;padding:1px 8px;border-radius:999px;font-style:normal;font-size:11px;font-weight:800;letter-spacing:.02em;color:var(--on-accent);background:var(--accent);vertical-align:2px}
+
+/* ===================== v3.6.1 (local) ===================== */
+/* 1: the docked rest timer (expanded or minimized) gets its own strip above the tabs on every screen outside a workout.
+   The page scrolls inside the area ABOVE that strip, so nothing tappable is ever under the timer, not even the Home tiles on first load. */
+html.resting{--rest-reserve:calc(var(--navh) + var(--badge) + var(--safe-b) + 16px + var(--rbh,124px) + 8px)}
+html.resting-min{--rest-reserve:calc(var(--navh) + var(--badge) + var(--safe-b) + 16px + 52px + 8px)}
+/* the root's overflow goes to the viewport, so <body> becomes the scroll box and ends above the timer strip */
+html.resting:not(.kb-open),html.resting-min:not(.kb-open){height:100%;overflow:hidden}
+html.resting:not(.kb-open) body,html.resting-min:not(.kb-open) body{height:calc(100vh - var(--rest-reserve));height:calc(100dvh - var(--rest-reserve));overflow-y:auto;overflow-x:hidden;overscroll-behavior-y:contain;min-height:0}
+html.resting #app{padding-bottom:24px}
+html.resting-min #app{padding-bottom:24px}

@@ -228,7 +228,7 @@ with sync_playwright() as p:
         pg.locator('#finish-big').scroll_into_view_if_needed(); pg.screenshot(path=SH + f'18-finish-button-{tag}.png')
         pg.click('#finish-big'); pg.wait_for_selector('#summary')
         st = pg.inner_text('#summary .sum-stats')
-        check(pg.inner_text('#sum-work') == '3' and pg.inner_text('#sum-warm') == '1' and 'working sets' in st and 'warm-ups' in st, f'{tag}: F7 recap: 3 working sets vs 1 warm-up')
+        check(pg.inner_text('#sum-work') == '3' and pg.inner_text('#sum-warm') == '1' and 'working sets' in st and '1 warm-up' in st and 'warm-ups' not in st, f'{tag}: F7 recap: 3 working sets vs 1 warm-up (v3.6.1: singular)')
         vol = 155 * 8 * 2 + 120 * 10
         check(f'{vol:,}' in st, f'{tag}: F7 recap volume counts working sets only ({vol:,} lb)')
         mus = pg.inner_text('#sum-muscles')

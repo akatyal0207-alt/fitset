@@ -192,13 +192,13 @@ with sync_playwright() as p:
     check(pg.locator('#rest-bar').is_visible() and rb['bottom'] <= nav['top'] + 0.5 and nav['top'] - rb['bottom'] <= 24, f'1: Home: rest bar docked right on top of the tabs ({rb["bottom"]:.0f} vs nav {nav["top"]:.0f})')
     check(abs(rb['w'] - nav['w']) <= 2, f'1: the dock is as wide as the tabs ({rb["w"]:.0f} vs {nav["w"]:.0f})')
     def reserved(pg):
-        pg.evaluate("scrollTo(0, document.scrollingElement.scrollHeight)"); pg.wait_for_timeout(200)
+        pg.evaluate("() => { const b = document.body; if (getComputedStyle(b).overflowY === 'auto') b.scrollTop = 1e6; else scrollTo(0, document.scrollingElement.scrollHeight); }"); pg.wait_for_timeout(200)  # v3.6.1: body scrolls while the rest timer is docked
         return pg.evaluate("""() => { const bar = document.querySelector('#rest-bar:not(.hidden)') || document.querySelector('#rest-chip:not(.hidden)'); const top = bar.getBoundingClientRect().top;
           const v = document.querySelector('.view.active'); let low = 0; v.querySelectorAll('button, input, select, a, .card, .list-item').forEach(e => { const r = e.getBoundingClientRect(); if (r.height && e.offsetParent && !e.closest('#ql-drawer')) low = Math.max(low, r.bottom); });
           return { top, low }; }""")
     rv = reserved(pg)
     check(rv['low'] <= rv['top'] + 0.5, f'1: Home: scrolled to the end, nothing sits under the rest bar ({rv})')
-    pg.evaluate("scrollTo(0, 0)"); pg.wait_for_timeout(150)
+    pg.evaluate("() => { document.body.scrollTop = 0; scrollTo(0, 0); }"); pg.wait_for_timeout(150)
     shot(pg, '03-rest-docked-home-360.png')
     # 3: History → Sessions lists the in-progress workout, note kept
     tab(pg, 'history'); pg.click('#hist-seg [data-v="sessions"]'); pg.wait_for_timeout(300); hide_toast(pg)

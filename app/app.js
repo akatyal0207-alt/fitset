@@ -23,7 +23,7 @@
 (() => {
   'use strict';
   const C = window.Core;
-  const VERSION = '3.6.0'; // keep in sync with index.html ?v= and sw.js VERSION (v3.6.0 is local only, not published)
+  const VERSION = '3.6.1'; // keep in sync with index.html ?v= and sw.js VERSION (v3.6.0 is local only, not published)
   const KEY = 'liftlog.v1';
   const $ = s => document.querySelector(s);
   const $$ = s => [...document.querySelectorAll(s)];
@@ -432,7 +432,7 @@
     whenIdle(() => {
       const cd = depth();
       if (cd > 0) queueBack(cd); // popstate lands on d:0 → home
-      else { showView('home'); window.scrollTo({ top: 0, behavior: 'smooth' }); }
+      else { showView('home'); pageScrollTo(0, true); }
     });
     showView('home');
   }
@@ -461,7 +461,7 @@
     else renderLog();
     $$('.view').forEach(el => el.classList.toggle('active', el.id === VIEW_IDS[v]));
     $$('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === TAB_OF[v]));
-    if (changed && !homeSwap) window.scrollTo(0, 0);
+    if (changed && !homeSwap) pageScrollTo(0);
   }
   // v2.4.0: Quick log drawer: lock the page behind it, make Home inert while it is open, give focus back on close
   let drawerFrom = null;
@@ -650,7 +650,7 @@
   }
   function renderBackupBanner() {
     const st = backupInfo(), had = !!(db.meta.backup && db.meta.backup.lastExportAt);
-    const why = st.reason === 'workouts' ? (had ? `${pluralize(st.sinceWorkouts, 'workout')} since your last backup.` : `${st.sinceWorkouts} workouts logged and no backup yet.`)
+    const why = st.reason === 'workouts' ? (had ? `${pluralize(st.sinceWorkouts, 'workout')} since your last backup.` : `${pluralize(st.sinceWorkouts, 'workout')} logged and no backup yet.`)
       : (had ? `${pluralize(st.days, 'day')} since your last backup.` : 'You haven’t made a backup yet.');
     // v1.0.3: no reminder popping in above the logger mid-workout (it shifted Log set off screen); it shows after Finish / in Settings
     const ts = todaySession(), midWorkout = !!(ts && !ts.ended_at && sessionSets(ts.id).length);
@@ -857,6 +857,16 @@
     const seen = []; for (const f of (day.focus && day.focus.length ? day.focus : (day.exercises || []).map(e => e.muscle))) if (f && !seen.includes(f)) seen.push(f);
     return seen.slice(0, max).map(m => mchip(m)).join('') + (seen.length > max ? `<span class="mchip">+${seen.length - max}</span>` : '');
   }
+  // v3.6.1 item 3: "Finished today" belongs to the workout that was finished. Today's plan day counts only when today's finished
+  // session was that plan workout (its saved title matches, or it has no title and logged one of that day's exercises) and not a routine / path / empty / repeat workout.
+  function finishedThisDay(ts, day) {
+    if (!ts || !day) return false;
+    const wo = db.meta.workout;
+    if (wo && wo.day === C.dayKey(nowDate()) && wo.custom) return false; // a routine, start-path, empty or repeat workout was finished today
+    if (ts.title) return ts.title === day.title;
+    const ids = new Set((day.exercises || []).map(e => (dbExFor(e) || {}).id).filter(Boolean));
+    return sessionSets(ts.id).some(x => ids.has(x.exercise_id));
+  }
   function renderHero() {
     const day = homeDay(), box = $('#hero');
     const wo = activeWorkout();
@@ -881,7 +891,7 @@
     const thumbs = (day.exercises || []).slice(0, 3).map(e => `<span data-ph="${esc(e.name || '')}"><img src="${esc(e.image1)}" alt=""></span>`).join('');
     const allDone = total && done >= total;
     if (allDone && !wo) box.classList.add('done');
-    const ts = todaySession(), finished = !wo && !allDone && ts && ts.ended_at && sessionSets(ts.id).length; // v1.0.3
+    const ts = todaySession(), finished = !wo && !allDone && ts && ts.ended_at && workingSets(sessionSets(ts.id)).length > 0 && finishedThisDay(ts, day); // v1.0.3 · v3.6.1 item 3: only the workout that was finished, and only with a working set
     const kick = wo ? 'In progress' : allDone ? 'Done today' : finished ? 'Finished today' : 'Today';
     const btn = wo ? `${iconFill('play')}Resume workout` : allDone ? `${icon('check')}Workout complete` : finished ? `${iconFill('play')}Continue training` : `${iconFill('play')}Start today’s workout`;
     if (wo && !wo.showSummary) box.classList.add('live'); // v2.1.0: green Resume banner
@@ -891,7 +901,7 @@
     box.innerHTML = `${ring}<div class="hero-kick"><span class="dot"></span>${esc(day.dayName)} · ${kick}</div>
       <h2 id="hero-title">${esc(day.title)}</h2>
       <div class="mchips">${muscleChipsFor(day, 3)}</div>
-      <div class="hero-stats"><div><b>${day.exercises.length}</b><small>exercises</small></div><div><b>${total}</b><small>sets</small></div><div><b>~${mins}</b><small>minutes</small></div><div class="hero-thumbs" aria-hidden="true">${thumbs}</div></div>
+      <div class="hero-stats"><div><b>${day.exercises.length}</b><small>exercise${day.exercises.length === 1 ? '' : 's'}</small></div><div><b>${total}</b><small>set${total === 1 ? '' : 's'}</small></div><div><b>~${mins}</b><small>minute${mins === 1 ? '' : 's'}</small></div><div class="hero-thumbs" aria-hidden="true">${thumbs}</div></div>
       ${done ? `<div class="hero-prog"><i style="width:${Math.round(done / total * 100)}%"></i></div>` : ''}
       ${wo && !wo.showSummary ? `<div class="hero-live" id="hero-live">${icon('clock')}<span>Workout running · ${esc(fmtDuration(C.elapsedMs(wo.started_at)))} · ${done}/${total} sets</span></div>` : ''}
       <button type="button" class="hero-btn" id="start-workout">${btn}</button>
@@ -1529,7 +1539,7 @@
     const p = r.plan, parts = [p.title, p.why];
     (p.moves || []).forEach(m => {
       const name = (C.EXERCISES[m.id] && C.EXERCISES[m.id].name) || m.id;
-      parts.push(name + (m.sets || m.reps ? ', ' + (m.sets ? m.sets + ' sets' : '') + (m.reps ? ' ' + m.reps : '') : '') + (m.note ? '. ' + m.note : ''));
+      parts.push(name + (m.sets || m.reps ? ', ' + (m.sets ? m.sets + (+m.sets === 1 ? ' set' : ' sets') : '') + (m.reps ? ' ' + m.reps : '') : '') + (m.note ? '. ' + m.note : ''));
     });
     if (p.safety) parts.push(p.safety);
     return parts.filter(Boolean).join('. ');
@@ -1654,7 +1664,7 @@
     $('#hist-sessions').innerHTML = openNote + openRows + (ss.length ? ss.map(s => {
       const sets = sessionSets(s.id), c = C.setCounts(sets);
       const names = [...new Set(sets.map(x => exById(x.exercise_id)?.name))].filter(Boolean);
-      return `<button type="button" class="list-item" data-session="${s.id}"><span><b>${fmtDate(s.started_at)}</b><small>${esc(names.join(', '))}</small></span><span class="r">${c.work}<small>sets${c.warm ? ` + ${c.warm} W` : ''}</small></span></button>`;
+      return `<button type="button" class="list-item" data-session="${s.id}"><span><b>${fmtDate(s.started_at)}</b><small>${esc(names.join(', '))}</small></span><span class="r">${c.work}<small>set${c.work === 1 ? '' : 's'}${c.warm ? ` + ${c.warm} W` : ''}</small></span></button>`;
     }).join('') : (openRows ? '' : empty('No finished workouts yet', 'Finish a workout and it shows up here, newest first.')));
     if (!$('#hist-cal').classList.contains('hidden')) renderCalendar();
   }
@@ -1867,7 +1877,7 @@
     const vol = sets.reduce((a, x) => a + w(x) * x.reps, 0);
     const dur = s.ended_at ? fmtDuration(new Date(s.ended_at) - new Date(s.started_at)) : '—';
     const wuN = sessionSets(s.id).length - sets.length; // FIX 15
-    $('#session-body').innerHTML = `<div class="stat-row"><div class="stat"><b>${sets.length}</b><small>sets${wuN ? ` + ${wuN} warm-up${wuN === 1 ? '' : 's'}` : ''}</small></div><div class="stat"><b>${fmtN(vol)}</b><small>${U()} volume</small></div><div class="stat"><b>${dur}</b><small>time</small></div></div>`
+    $('#session-body').innerHTML = `<div class="stat-row"><div class="stat"><b>${sets.length}</b><small>set${sets.length === 1 ? '' : 's'}${wuN ? ` + ${wuN} warm-up${wuN === 1 ? '' : 's'}` : ''}</small></div><div class="stat"><b>${fmtN(vol)}</b><small>${U()} volume</small></div><div class="stat"><b>${dur}</b><small>time</small></div></div>`
       + (sets.length ? `<button type="button" class="primary repeat-btn" id="repeat-workout">${icon('swap')}Repeat this workout</button><p class="fine" style="margin-top:6px">Loads these exercises and set targets into today’s workout.</p>` : '')
       + groups.map(g => { const open = g.sets.find(x => x.id === trayFor); return `<div class="group"><div class="group-h"><span>${esc(exById(g.ex)?.name)}</span><small>${setsLabel(g.sets)}</small></div>
       <div class="sets">${setChips(g.sets)}</div>${open ? trayHTML(open) : ''}</div>`; }).join('')
@@ -2615,6 +2625,7 @@
     $('#rest-chip').classList.toggle('hidden', !mini);
     document.documentElement.classList.toggle('resting', show && !mini);
     document.documentElement.classList.toggle('resting-min', mini);
+    syncPageScroller(); // v3.6.1 item 1
     syncRestBarSpace();
     $('#rest-time').textContent = fmtMMSS(left);
     $('#rb-ring').innerHTML = ringSVG(pct, 44, 5);
@@ -2629,6 +2640,18 @@
   }
   // FIX 11: the floating rest bar reserves its real height (page padding + toasts sit above it), and right after a set
   // is logged the Log set button is scrolled clear of it, so nothing covers the button or the bottom navigation.
+  // v3.6.1 item 1: while the rest timer is docked outside a workout, <body> is the scroll box (it ends above the timer strip),
+  // so page scrolling goes through body then; otherwise the page scrolls as before.
+  const bodyScrolls = () => { const h = document.documentElement; return (h.classList.contains('resting') || h.classList.contains('resting-min')) && !h.classList.contains('kb-open') && getComputedStyle(document.body).overflowY === 'auto'; };
+  function pageScrollTo(top, smooth) { if (bodyScrolls()) document.body.scrollTo({ top, behavior: smooth ? 'smooth' : 'auto' }); else window.scrollTo(smooth ? { top, behavior: 'smooth' } : { top, left: 0 }); }
+  function pageScrollBy(dy) { if (bodyScrolls()) document.body.scrollTop += dy; else window.scrollBy(0, dy); }
+  let wasBodyScroll = false;
+  function syncPageScroller() { // keep your place when the timer appears or goes away
+    const now = bodyScrolls(); if (now === wasBodyScroll) return;
+    if (now) { const y = window.scrollY || document.documentElement.scrollTop || 0; window.scrollTo(0, 0); document.body.scrollTop = y; }
+    else { const y = document.body.scrollTop; document.body.scrollTop = 0; window.scrollTo(0, y); }
+    wasBodyScroll = now;
+  }
   let rbhPx = 0;
   function syncRestBarSpace() {
     const bar = $('#rest-bar'); if (bar.classList.contains('hidden')) return;
@@ -2638,7 +2661,7 @@
     if (!isHomeV() || (woLayer && !woLayer.closed)) return;
     const bar = $('#rest-bar'), btn = $('#log-btn'); if (!bar || !btn || bar.classList.contains('hidden')) return;
     const top = bar.getBoundingClientRect().top, r = btn.getBoundingClientRect();
-    if (r.bottom > top - 8) window.scrollBy({ top: r.bottom - top + 16, behavior: 'auto' }); // v1.0.3: also when fully hidden or pushed down
+    if (r.bottom > top - 8) pageScrollBy(r.bottom - top + 16); // v1.0.3: also when fully hidden or pushed down
   }
   function onRestDone() {
     if (restFiredFor === restEnd) return; // never chime/vibrate twice for the same rest
@@ -2650,11 +2673,11 @@
     keepAliveStop();
     const rfl = $('#rest-full'); if (rfl) { rfl.querySelector('#rf-label').textContent = 'Go!'; setTimeout(() => { if ($('#rest-full') && !restIv) closeSheet(); }, 1500); }
     $('#rest-label').textContent = 'Go!';
-    setTimeout(() => { if (!restIv) { $('#rest-bar').classList.add('hidden'); $('#rest-chip').classList.add('hidden'); document.documentElement.classList.remove('resting', 'resting-min'); $('#rest-label').textContent = 'Rest'; } }, 2000);
+    setTimeout(() => { if (!restIv) { $('#rest-bar').classList.add('hidden'); $('#rest-chip').classList.add('hidden'); document.documentElement.classList.remove('resting', 'resting-min'); syncPageScroller(); $('#rest-label').textContent = 'Rest'; } }, 2000);
     if ($('#wo-rest')) renderWorkout();
     syncWakeLock();
   }
-  function stopRest() { keepAliveStop(); restPaused = null; if ($('#rest-full')) closeSheet(); mediaStop(); clearInterval(restIv); restIv = null; if (db.meta.rest) persistRest(); $('#rest-bar').classList.add('hidden'); $('#rest-chip').classList.add('hidden'); document.documentElement.classList.remove('resting', 'resting-min'); if ($('#wo-rest')) renderWorkout(); syncWakeLock(); }
+  function stopRest() { keepAliveStop(); restPaused = null; if ($('#rest-full')) closeSheet(); mediaStop(); clearInterval(restIv); restIv = null; if (db.meta.rest) persistRest(); $('#rest-bar').classList.add('hidden'); $('#rest-chip').classList.add('hidden'); document.documentElement.classList.remove('resting', 'resting-min'); syncPageScroller(); if ($('#wo-rest')) renderWorkout(); syncWakeLock(); }
   function addRest(s) {
     if (!restIv) { if (s > 0) startRest(Math.max(15, s)); return; }
     if (restPaused != null) restPaused = Math.max(1000, restPaused + s * 1000);
@@ -3851,7 +3874,7 @@
       return;
     }
     stopRest();
-    s.ended_at = nowISO(); if (!s.title) s.title = woDay().title; // v2.0.0: the workout keeps its name
+    s.ended_at = nowISO(); s.title = woDay().title; // v2.0.0: the workout keeps its name · v3.6.1 item 3: the workout finished last today names the session
     wo.showSummary = true; save(); afterWorkoutBackup(); // v2.2.0
     syncWakeLock(); // UPGRADE 2: workout over → release the wake lock
     renderWorkoutSummary();
@@ -3920,7 +3943,7 @@
     return `<div class="dcard d-last" id="d-last" role="button" tabindex="0" data-session="${esc(s.id)}" aria-label="Last workout: ${esc(title)}, ${esc(relDays(s.started_at))}. Open it">
       <div class="dc-h"><span class="dc-ic">${icon('dumbbell')}</span><b>Previous workout</b><small>${esc(relDays(s.started_at) === 'today' ? 'Today' : fmtDate(s.started_at, { weekday: 'short', month: 'short', day: 'numeric' }))}</small></div>
       <div class="dc-title">${esc(title)}</div>
-      <div class="dc-stats"><span><b>${sets.length}</b>sets</span><span><b>${fmtVol(vol)}</b>${U()}</span>${dur ? `<span><b>${esc(dur)}</b>time</span>` : `<span><b>${by.length}</b>moves</span>`}</div>
+      <div class="dc-stats"><span><b>${sets.length}</b>set${sets.length === 1 ? '' : 's'}</span><span><b>${fmtVol(vol)}</b>${U()}</span>${dur ? `<span><b>${esc(dur)}</b>time</span>` : `<span><b>${by.length}</b>move${by.length === 1 ? '' : 's'}</span>`}</div>
       <ul class="dc-hl">${hl}</ul>${by.length > 3 ? `<small class="fine dc-more">+${by.length - 3} more exercise${by.length - 3 > 1 ? 's' : ''}</small>` : ''}</div>`;
   }
   function progressCard() {
@@ -4230,10 +4253,10 @@
       : (from && from >= firstT) ? `${dShort(from)} – ${dShort(now)} · ${RANGE_LBL[progRange]}`
       : progRange === 'all' ? `${dShort(firstT)} – ${dShort(now)} · all time` : `${dShort(firstT)} – ${dShort(now)} · your data starts ${dShort(firstT)}, so this is less than ${RANGE_LBL[progRange]}`;
     const days = new Set(); for (const x of done) { const t = new Date(x.started_at).getTime(); if (t >= from && db.sets.some(y => y.session_id === x.id)) days.add(C.dayKey(x.started_at)); }
-    const perWk = progRange === '7d' ? `<div class="stat"><b>${days.size}</b><small>days trained</small></div>`
-      : spanDays < 14 ? `<div class="stat"><b>${days.size}</b><small>days trained</small></div>`
+    const perWk = progRange === '7d' ? `<div class="stat"><b>${days.size}</b><small>day${days.size === 1 ? '' : 's'} trained</small></div>`
+      : spanDays < 14 ? `<div class="stat"><b>${days.size}</b><small>day${days.size === 1 ? '' : 's'} trained</small></div>`
       : `<div class="stat"><b>${st.workouts ? fmtN(Math.round(st.workouts / weeksIn * 10) / 10) : 0}</b><small>per week</small></div>`;
-    $('#hist-stats').innerHTML = `<div class="stat"><b>${st.workouts}</b><small>workouts</small></div><div class="stat"><b>${st.sets}</b><small>working sets</small></div><div class="stat"><b>${fmtVol(st.volume)}</b><small>${U()} lifted</small></div>` + perWk;
+    $('#hist-stats').innerHTML = `<div class="stat"><b>${st.workouts}</b><small>workout${st.workouts === 1 ? '' : 's'}</small></div><div class="stat"><b>${st.sets}</b><small>working set${st.sets === 1 ? '' : 's'}</small></div><div class="stat"><b>${fmtVol(st.volume)}</b><small>${U()} lifted</small></div>` + perWk;
     const box = $('#prog-over'); if (!box) return;
     if (!done.length) { box.innerHTML = `<div class="empty-msg"><span class="em-ic">${icon('chart')}</span><b>Your progress lives here</b>Finish a workout to see weekly charts, records and trends.</div>`; return; }
     const weeks = progRange === '7d' ? 4 : progRange === '30d' ? 8 : progRange === '90d' ? 13 : progRange === '6m' ? 26 : progRange === '1y' ? 52 : Math.max(8, Math.min(104, Math.ceil((now - firstT) / 6048e5) + 1));
@@ -4248,7 +4271,7 @@
     const meas = (db.measurements || []).slice().sort((a, b) => a.date.localeCompare(b.date));
     const mu = S().meas_unit === 'cm' ? 'cm' : 'in';
     const mRows = C.MEAS_KEYS.map(k => { const tr = C.measureTrend(meas, k, mu); return tr ? `<li><span>${cap(k)}</span><b>${fmtN(tr.last)} ${mu}${tr.firstDelta != null ? `<small>${signed(tr.firstDelta)} since ${esc(fmtDate(tr.points[0].date + 'T12:00:00', { month: 'short', day: 'numeric' }))}</small>` : ''}</b></li>` : ''; }).join('');
-    box.innerHTML = `<div class="card pg-card"><div class="pg-h"><b>Workouts per week</b><small>last ${weeks} weeks · goal ${goal} · hit ${hit}</small></div>${barsSVG(wc.map(x => x.count), wl, { label: 'Workouts per week', fmt: v => v + ' workouts' })}</div>
+    box.innerHTML = `<div class="card pg-card"><div class="pg-h"><b>Workouts per week</b><small>last ${weeks} weeks · goal ${goal} · hit ${hit}</small></div>${barsSVG(wc.map(x => x.count), wl, { label: 'Workouts per week', fmt: v => pluralize(v, 'workout') })}</div>
       <div class="card pg-card"><div class="pg-h"><b>Volume per week</b><small>last ${weeks} weeks · ${U()} · working sets</small></div>${barsSVG(wv.map(x => x.volume), wl, { label: 'Training volume per week', fmt: v => fmtN(v) + ' ' + U(), short: v => fmtVol(v) })}</div>
       <div class="card pg-card" id="pg-records"><div class="pg-h"><b>Records</b><small>${prs.length ? `${prs.filter(p => p.type === 'e1rm').length} est. 1RM records · ${RANGE_LBL[progRange]}` : RANGE_LBL[progRange]}</small></div>${prRows || `<p class="fine">No new records in ${RANGE_LBL[progRange]}. Your first workout of each lift is its baseline; beat it to set a record.</p>`}</div>
       <div class="card pg-card" id="pg-body"><div class="pg-h"><b>Body</b><small>${bt ? `${fmtN(bt.last)} ${U()}${bt.perWeek != null ? ` · ${signed(bt.perWeek)} per week` : ''}` : 'no entries yet'}</small></div>${bw.length >= 2 ? lineSVG(bw, { label: `Body weight trend in ${U()}`, unit: U() }) : `<p class="fine">${bt ? 'Log a few more weigh-ins to see a trend line.' : 'Log your weight to see a trend.'}</p>`}
@@ -4327,7 +4350,7 @@
   }
   const progName = (p, d) => `${p.name.split(' · ')[0]} · ${d.title}`;
   function programPreviewHTML(p) {
-    return `<p class="fine" style="margin-top:0">${esc(p.blurb)}</p>${p.list.map(d => `<div class="pp-day"><b>${esc(d.title)}</b><small>${pluralize(d.exercises.length, 'exercise')} · ${d.exercises.reduce((a, e) => a + e.sets, 0)} sets</small><div class="rt-names">${esc(d.exercises.map(e => `${C.EXERCISES[e.id].name} ${e.sets}×${e.reps}`).join(' · '))}</div></div>`).join('')}`;
+    return `<p class="fine" style="margin-top:0">${esc(p.blurb)}</p>${p.list.map(d => `<div class="pp-day"><b>${esc(d.title)}</b><small>${pluralize(d.exercises.length, 'exercise')} · ${pluralize(d.exercises.reduce((a, e) => a + e.sets, 0), 'set')}</small><div class="rt-names">${esc(d.exercises.map(e => `${C.EXERCISES[e.id].name} ${e.sets}×${e.reps}`).join(' · '))}</div></div>`).join('')}`;
   }
   function openProgram(p) {
     const pd = p.list.length, can = C.PLAN_LENGTHS.includes(pd) || pd === 2;
@@ -4432,7 +4455,7 @@
   function sumStatsHTML(d) { // v2.1.0: the 4 numbers that matter
     const prev = similarPrevFor(d), pVol = prev ? C.volumeOf(workingSets(sessionSets(prev.id)), w) : 0, pct = pVol ? Math.round((d.vol - pVol) / pVol * 100) : null;
     return `<div class="stat-row four sum-stats"><div class="stat"><b id="sum-dur">${esc(d.dur)}</b><small>duration</small></div>
-      <div class="stat"><b id="sum-work">${d.sets.length}</b><small>working sets<br><span class="sum-wu"><span id="sum-warm">${d.warm || 0}</span> warm-ups</span></small></div>
+      <div class="stat"><b id="sum-work">${d.sets.length}</b><small>working set${d.sets.length === 1 ? '' : 's'}<br><span class="sum-wu"><span id="sum-warm">${d.warm || 0}</span> warm-up${(d.warm || 0) === 1 ? '' : 's'}</span></small></div>
       <div class="stat"><b id="sum-vol">${fmtVol(d.vol)}</b><small>${U()} lifted${pct != null ? ` <i class="sum-pct ${pct > 0 ? 'up' : pct < 0 ? 'down' : ''}" id="sum-pct">${pct > 0 ? '+' : ''}${pct}%</i>` : ''}</small></div>
       <div class="stat${d.prs.length ? ' gold' : ''}"><b id="sum-prs">${d.prs.length ? '★ ' : ''}${d.prs.length}</b><small>PR${d.prs.length === 1 ? '' : 's'} achieved</small></div></div>`;
   }
@@ -4547,7 +4570,7 @@
     if (progTab === 'body') { renderBodyTrend(); renderBody(); renderBwHist(); }
     if (progTab === 'muscles') { renderHeatmap(); renderBalance(); }
   }
-  $('#prog-tabs').addEventListener('click', e => { const b = e.target.closest('[data-pt]'); if (!b) return; buzz(6); setProgTab(b.dataset.pt); window.scrollTo(0, 0); });
+  $('#prog-tabs').addEventListener('click', e => { const b = e.target.closest('[data-pt]'); if (!b) return; buzz(6); setProgTab(b.dataset.pt); pageScrollTo(0); });
   function renderBwHist() { renderBodyweight(); }
   function renderBodyTrend() {
     const box = $('#body-trend'); if (!box) return;
@@ -5245,7 +5268,7 @@
   }
   function openLibSearch() {
     goTab('plan');
-    setTimeout(() => { const q = $('#lib-search'); if (!q) return; q.scrollIntoView({ block: 'start' }); window.scrollBy(0, -70); try { q.focus({ preventScroll: true }); } catch (e) { q.focus(); } }, 120);
+    setTimeout(() => { const q = $('#lib-search'); if (!q) return; q.scrollIntoView({ block: 'start' }); pageScrollBy(-70); try { q.focus({ preventScroll: true }); } catch (e) { q.focus(); } }, 120);
   }
   function initAiUI() {
     document.addEventListener('click', e => {
@@ -5700,17 +5723,17 @@
     }
     function reveal() {
       const el = document.activeElement; if (!typing(el)) return;
-      const lift = measure(), { sc, bar, inQL } = boxOf(el); if (!sc) return;
-      const doc = sc === document.scrollingElement;
+      const lift = measure(), { sc: sc0, bar, inQL } = boxOf(el); if (!sc0) return; let sc = sc0;
+      const doc = sc === document.scrollingElement; if (doc && bodyScrolls()) sc = document.body; // v3.6.1: body scrolls while the rest timer is docked
       let bottom = innerHeight - lift - 8;
       if (bar && bar.getClientRects().length) bottom = Math.min(bottom, bar.getBoundingClientRect().top - 8);
-      if (!doc) bottom = Math.min(bottom, sc.getBoundingClientRect().bottom - 8);
+      if (!doc || sc === document.body) bottom = Math.min(bottom, sc.getBoundingClientRect().bottom - 8);
       const top = (doc ? 64 : Math.max(0, sc.getBoundingClientRect().top)) + 8;
       const r = el.getBoundingClientRect(); let lo = r.top, hi = r.bottom;
       if (inQL) { const lb = $('#log-btn'); if (lb && lb.getClientRects().length) { const b = lb.getBoundingClientRect(); if (b.bottom - lo <= bottom - top) hi = Math.max(hi, b.bottom); } }
       let dy = 0; if (hi > bottom) dy = hi - bottom; if (lo - dy < top) dy = lo - top;
       if (Math.abs(dy) < 2) return;
-      if (doc) window.scrollBy(0, dy); else sc.scrollTop += dy;
+      if (doc) pageScrollBy(dy); else sc.scrollTop += dy;
     }
     const soon = () => { clearTimeout(tmr); measure(); tmr = setTimeout(reveal, 280); };
     document.addEventListener('focusin', e => { if (typing(e.target)) soon(); });
