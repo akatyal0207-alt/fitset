@@ -2223,3 +2223,46 @@ html.resting:not(.kb-open),html.resting-min:not(.kb-open){height:100%;overflow:h
 html.resting:not(.kb-open) body,html.resting-min:not(.kb-open) body{height:calc(100vh - var(--rest-reserve));height:calc(100dvh - var(--rest-reserve));overflow-y:auto;overflow-x:hidden;overscroll-behavior-y:contain;min-height:0}
 html.resting #app{padding-bottom:24px}
 html.resting-min #app{padding-bottom:24px}
+
+/* ===================== v3.6.2 (local) ===================== */
+/* 1: outside a workout the docked rest timer is ONE slim row (time · −15s · +30s · Pause · Skip · minimize).
+   The presets stay one tap away in the full timer (tap the time). The page still scrolls in the area above the timer. */
+html.resting .rest-bar{display:flex;flex-wrap:nowrap;align-items:center;gap:4px;padding:5px 8px}
+html.resting .rest-bar .rb-top{display:contents}
+html.resting .rest-bar .rest-open{flex:1 1 auto;min-width:0;gap:6px;padding:0 2px}
+html.resting .rest-bar .rb-ring{display:none} /* the slim row needs the width so every button stays inside the bar */
+html.resting .rest-bar .rest-label{display:none}
+html.resting .rest-bar .rest-time{font-size:20px}
+html.resting .rest-bar #rb-presets{display:none}
+html.resting .rest-bar > .pill-btn{flex:0 0 auto;min-width:48px;min-height:48px;padding:0 7px;font-size:13px;white-space:nowrap}
+html.resting .rest-bar .rest-min{flex:0 0 48px;order:9}
+/* the scroll box height is set in px from the timer's real top (JS), so safe areas, the deed.page badge,
+   100dvh vs innerHeight and the browser toolbar never leave a gap or an overlap; this is only the fallback */
+html.resting:not(.kb-open) body,html.resting-min:not(.kb-open) body{height:calc(var(--vvh, 100dvh) - var(--rest-reserve))}
+html.resting:not(.kb-open) body.rest-clip,html.resting-min:not(.kb-open) body.rest-clip{height:var(--rest-clip-h)}
+/* (no fade mask on the scroll box: a mask on <body> would also clip the fixed rest bar and tab bar inside it) */
+
+/* 4: "Workout still running" sits in the Home page flow under the greeting, full width, wraps */
+.wo-running{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin:0 0 10px;padding:4px 4px 4px 14px;border-radius:16px;background:var(--card2);border:1px solid color-mix(in srgb,var(--accent) 45%,var(--line));color:var(--text);font-weight:700;font-size:14.5px}
+.wo-running.hidden{display:none}
+.wo-running span{flex:1 1 160px;min-width:0}
+.wo-running button{flex:0 0 auto;min-height:48px;min-width:88px;padding:0 16px;border-radius:12px;background:var(--accent);color:var(--on-accent);font:inherit;font-weight:850;cursor:pointer}
+/* 6: finished badge on today's Plan card */
+.week-day .wd-fin{display:inline-flex;align-items:center;gap:4px;margin-left:6px;padding:1px 8px;border-radius:999px;font-size:11px;font-weight:800;color:var(--on-accent);background:var(--ok,var(--accent));vertical-align:2px}
+.week-day .wd-fin svg{width:12px;height:12px}
+/* compact row fit at 360 px and down to 320 px: the time never shrinks, Pause shows its icon only (its label stays for screen readers) */
+html.resting .rest-bar .rest-open{flex:0 0 auto;min-width:48px;justify-content:center}
+html.resting .rest-bar .rest-mid{flex:0 0 auto;overflow:visible}
+html.resting .rest-bar #rest-pause{font-size:0;gap:0;width:48px;min-width:48px;padding:0}
+html.resting .rest-bar #rest-pause svg{width:20px;height:20px}
+html.resting .rest-bar > .pill-btn{flex:1 1 48px;max-width:64px}
+html.resting .rest-bar{justify-content:space-between}
+@media (max-width: 349px){html.resting .rest-bar{gap:0;padding:5px 2px}
+html.resting .rest-bar .rb-ring{display:none}
+html.resting .rest-bar .rest-open{min-width:48px} /* the ring alone is wider than the spare space; the time stays */
+html.resting .rest-bar .rest-open{gap:4px}}
+/* while the "Workout still running" note shows, Home tightens its spacing a little so the greeting stays in view
+   and the tiles below aren't pushed onto the rest-timer edge */
+#view-home:has(#wo-running:not(.hidden)) .hero{padding-top:12px;padding-bottom:12px}
+#view-home:has(#wo-running:not(.hidden)) .launch{gap:6px}
+#view-home:has(#wo-running:not(.hidden)) .home-top{padding-bottom:2px}

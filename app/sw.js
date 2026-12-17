@@ -6,7 +6,7 @@
    Big viewer pictures go in a cache-first runtime cache the first time you open them (6 MB total, so not precached).
    Code stays network-first so self-repair still works, but with a 4 s cap: on a dead or very slow connection the
    cached copy answers instead of a long white screen, and offline boot is instant. */
-const VERSION = 'liftlog-v3.6.1'; // bump on every release
+const VERSION = 'liftlog-v3.6.2'; // bump on every release
 const IMG_CACHE = 'liftlog-img-v1'; // runtime cache for big viewer pictures (survives releases; names never change)
 const NET_TIMEOUT = 4000;
 const SHELL = ['./', 'index.html', 'styles.css', 'exlib.js', 'posture.js', 'plan.js', 'core.js', 'store.js', 'app.js', 'guides.js', 'signin.css', 'auth-core.js', 'firebase-loader.js', 'auth.js', 'usage.js', 'signin-ui.js', 'firebase-config.js', 'ai.js', 'privacy.html', 'manifest.webmanifest',

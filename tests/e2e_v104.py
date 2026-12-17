@@ -49,7 +49,8 @@ with sync_playwright() as p:
         pg.click('#start-workout'); pg.wait_for_selector('#workout:not(.hidden)')
         pg.click('#workout [data-home]'); pg.wait_for_timeout(400)
         check(pg.locator('#sheet').is_hidden() and pg.locator('#workout').is_hidden(), f'{tag}: Home button leaves without the question')
-        check('Workout still running' in pg.inner_text('#toast') and 'nothing logged yet' in pg.inner_text('#toast'), f'{tag}: …and says it is still running, nothing logged yet')
+        note = pg.inner_text('#wo-running') if pg.locator('#wo-running').is_visible() else pg.inner_text('#toast')  # v3.6.2 item 4: the note now sits in the Home flow under the greeting
+        check('Workout still running' in note and 'nothing logged yet' in note, f'{tag}: …and says it is still running, nothing logged yet')
         pg.click('#start-workout'); pg.wait_for_selector('#workout:not(.hidden)'); pg.go_back(); pg.wait_for_selector('#lv-discard'); pg.click('#lv-discard'); pg.wait_for_timeout(300)
         check(not MEM(pg)['meta'].get('workout') and 'Start' in pg.inner_text('#hero'), f'{tag}: End workout (nothing to save) ends it')
         # Finish with no ticked sets uses the in-app confirm (no window.confirm)

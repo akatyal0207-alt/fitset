@@ -23,7 +23,7 @@
 (() => {
   'use strict';
   const C = window.Core;
-  const VERSION = '3.6.1'; // keep in sync with index.html ?v= and sw.js VERSION (v3.6.0 is local only, not published)
+  const VERSION = '3.6.2'; // keep in sync with index.html ?v= and sw.js VERSION (v3.6.0 is local only, not published)
   const KEY = 'liftlog.v1';
   const $ = s => document.querySelector(s);
   const $$ = s => [...document.querySelectorAll(s)];
@@ -432,7 +432,7 @@
     whenIdle(() => {
       const cd = depth();
       if (cd > 0) queueBack(cd); // popstate lands on d:0 → home
-      else { showView('home'); pageScrollTo(0, true); }
+      else { showView('home'); pageScrollTo(0, true); scheduleReveal(420); } // v3.6.2 item 1: the smooth scroll to top lands after the reveal, so reveal again once it has landed
     });
     showView('home');
   }
@@ -462,6 +462,7 @@
     $$('.view').forEach(el => el.classList.toggle('active', el.id === VIEW_IDS[v]));
     $$('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === TAB_OF[v]));
     if (changed && !homeSwap) pageScrollTo(0);
+    scheduleReveal(); // v3.6.2 item 1
   }
   // v2.4.0: Quick log drawer: lock the page behind it, make Home inert while it is open, give focus back on close
   let drawerFrom = null;
@@ -496,6 +497,18 @@
   window.addEventListener('online', () => { // signal is back: try the pictures again
     $$('img.img-bad').forEach(img => { img.classList.remove('img-bad'); const h = img.closest('.has-img-ph'); if (h) { h.classList.remove('has-img-ph'); h.querySelectorAll(':scope > .img-ph').forEach(x => x.remove()); } const s0 = img.src; img.src = ''; img.src = s0; });
   });
+
+  // v3.6.2 item 4: the "Workout still running" note is part of Home, below the greeting, so it never covers it
+  let runningNoteT = 0;
+  function showRunningNote(msg) {
+    const n = $('#wo-running'); if (!n) { toast(msg, 'Resume', () => startWorkout(), 4500); return; }
+    $('#toast').classList.add('hidden');
+    n.innerHTML = `<span>${esc(msg)}</span><button type="button" id="wo-running-resume">Resume</button>`;
+    n.classList.remove('hidden');
+    n.querySelector('button').onclick = () => { hideRunningNote(); startWorkout(); };
+    clearTimeout(runningNoteT); runningNoteT = setTimeout(hideRunningNote, 8000);
+  }
+  function hideRunningNote() { const n = $('#wo-running'); if (n) n.classList.add('hidden'); }
 
   // ---------------- toast / sheet ----------------
   let toastTimer, toastLockUntil = 0;
@@ -859,13 +872,37 @@
   }
   // v3.6.1 item 3: "Finished today" belongs to the workout that was finished. Today's plan day counts only when today's finished
   // session was that plan workout (its saved title matches, or it has no title and logged one of that day's exercises) and not a routine / path / empty / repeat workout.
+  // v3.6.2 item 2: adding, swapping, removing or reordering exercises in today's plan workout marks it custom.edited.
+  // That is still today's plan workout, so it counts for "Finished today" (routines, paths, empty and repeat workouts still don't).
+  const editedPlanWorkout = wo => !!(wo && wo.custom && wo.custom.edited && !wo.custom.empty && !wo.custom.routine && !wo.custom.path && !wo.custom.from && !wo.custom.mobility);
   function finishedThisDay(ts, day) {
     if (!ts || !day) return false;
     const wo = db.meta.workout;
-    if (wo && wo.day === C.dayKey(nowDate()) && wo.custom) return false; // a routine, start-path, empty or repeat workout was finished today
+    if (wo && wo.day === C.dayKey(nowDate()) && wo.custom && !editedPlanWorkout(wo)) return false; // a routine, start-path, empty or repeat workout was finished today
+    if (editedPlanWorkout(wo) && wo.day === C.dayKey(nowDate())) return !ts.title || ts.title === day.title || ts.title === wo.custom.title;
     if (ts.title) return ts.title === day.title;
     const ids = new Set((day.exercises || []).map(e => (dbExFor(e) || {}).id).filter(Boolean));
     return sessionSets(ts.id).some(x => ids.has(x.exercise_id));
+  }
+  // v3.6.2 item 6: one answer for "is today's plan day finished?" used by Home and the Plan screen.
+  function todayFinishedState() {
+    const day = todayPlan(), wo = activeWorkout(), ts = todaySession();
+    const total = (day.exercises || []).reduce((a, e) => a + (+e.sets || 0), 0);
+    const done = setsDoneToday(day);
+    const allDone = !!(total && done >= total);
+    const finished = !wo && !allDone && !!ts && !!ts.ended_at && workingSets(sessionSets(ts.id)).length > 0 && finishedThisDay(ts, day);
+    return { day, wo, total, done, allDone, finished: !!finished };
+  }
+  // v3.6.2 item 2: sets today = plan exercises (each capped at its target) + working sets of exercises added to today's plan workout
+  function setsDoneToday(day) {
+    const planDone = (day.exercises || []).reduce((a, e) => a + Math.min(+e.sets || 0, doneTodayFor(e)), 0);
+    const wo = db.meta.workout, t = todaySession();
+    if (!t || !wo || wo.day !== C.dayKey(nowDate()) || !(editedPlanWorkout(wo) || !wo.custom)) return planDone;
+    if (day !== todayPlan() && day.title !== todayPlan().title) return planDone;
+    const ids = new Set((todayPlan().exercises || []).map(e => (dbExFor(e) || {}).id).filter(Boolean));
+    const inWorkout = new Set((wo.custom ? wo.custom.exercises : todayPlan().exercises || []).map(e => (dbExFor(e) || {}).id).filter(Boolean));
+    const extra = workingSets(sessionSets(t.id)).filter(s => !ids.has(s.exercise_id) && inWorkout.has(s.exercise_id)).length;
+    return planDone + extra;
   }
   function renderHero() {
     const day = homeDay(), box = $('#hero');
@@ -886,12 +923,12 @@
       return;
     }
     const total = (day.exercises || []).reduce((a, e) => a + (+e.sets || 0), 0);
-    const done = (day.exercises || []).reduce((a, e) => a + Math.min(+e.sets || 0, doneTodayFor(e)), 0);
+    const done = setsDoneToday(day);
     const mins = C.estimateMinutes(day, S().rest_secs);
     const thumbs = (day.exercises || []).slice(0, 3).map(e => `<span data-ph="${esc(e.name || '')}"><img src="${esc(e.image1)}" alt=""></span>`).join('');
     const allDone = total && done >= total;
     if (allDone && !wo) box.classList.add('done');
-    const ts = todaySession(), finished = !wo && !allDone && ts && ts.ended_at && workingSets(sessionSets(ts.id)).length > 0 && finishedThisDay(ts, day); // v1.0.3 · v3.6.1 item 3: only the workout that was finished, and only with a working set
+    const ts = todaySession(), fs = todayFinishedState(), finished = day.title === fs.day.title && day.weekday === fs.day.weekday ? fs.finished : (!wo && !allDone && ts && ts.ended_at && workingSets(sessionSets(ts.id)).length > 0 && finishedThisDay(ts, day)); // v1.0.3 · v3.6.2 item 6: shared with the Plan screen · v3.6.1 item 3: only the workout that was finished, and only with a working set
     const kick = wo ? 'In progress' : allDone ? 'Done today' : finished ? 'Finished today' : 'Today';
     const btn = wo ? `${iconFill('play')}Resume workout` : allDone ? `${icon('check')}Workout complete` : finished ? `${iconFill('play')}Continue training` : `${iconFill('play')}Start today’s workout`;
     if (wo && !wo.showSummary) box.classList.add('live'); // v2.1.0: green Resume banner
@@ -1362,7 +1399,8 @@
         s.reps = r;
         if (k) s.kind = k; else delete s.kind;
         if (effMode !== 'off') { delete s.rpe; delete s.rir; if (ef != null && k !== 'warmup') s[effMode] = ef; }
-        trayFor = null; save(); closeSheet(); rerender(); syncQuickLogFrom(s); toast('Set updated');
+        carryEditedSet(s.id); // v3.6.2 item 5
+        trayFor = null; save(); closeSheet(); rerender(); if ($('#workout') && !$('#workout').classList.contains('hidden') && activeWorkout() && !activeWorkout().showSummary) renderWorkout(); syncQuickLogFrom(s); toast('Set updated');
       };
       el.querySelector('#del').onclick = () => { closeSheet(); trayFor = null; deleteSetWithUndo(s); };
     });
@@ -1875,7 +1913,7 @@
     for (const set of sessionSets(s.id)) { let g = groups.find(g => g.ex === set.exercise_id); if (!g) groups.push(g = { ex: set.exercise_id, sets: [] }); g.sets.push(set); }
     const sets = workingSets(sessionSets(s.id));
     const vol = sets.reduce((a, x) => a + w(x) * x.reps, 0);
-    const dur = s.ended_at ? fmtDuration(new Date(s.ended_at) - new Date(s.started_at)) : '—';
+    const dur = s.ended_at ? fmtDuration(new Date(s.ended_at) - new Date(sessionStartFor(s))) : '—'; // v3.6.2 item 3
     const wuN = sessionSets(s.id).length - sets.length; // FIX 15
     $('#session-body').innerHTML = `<div class="stat-row"><div class="stat"><b>${sets.length}</b><small>set${sets.length === 1 ? '' : 's'}${wuN ? ` + ${wuN} warm-up${wuN === 1 ? '' : 's'}` : ''}</small></div><div class="stat"><b>${fmtN(vol)}</b><small>${U()} volume</small></div><div class="stat"><b>${dur}</b><small>time</small></div></div>`
       + (sets.length ? `<button type="button" class="primary repeat-btn" id="repeat-workout">${icon('swap')}Repeat this workout</button><p class="fine" style="margin-top:6px">Loads these exercises and set targets into today’s workout.</p>` : '')
@@ -2627,6 +2665,9 @@
     document.documentElement.classList.toggle('resting-min', mini);
     syncPageScroller(); // v3.6.1 item 1
     syncRestBarSpace();
+    syncRestClip(); // v3.6.2 item 1
+    if (bodyScrolls() && !wasRestClip) scheduleReveal();
+    wasRestClip = bodyScrolls();
     $('#rest-time').textContent = fmtMMSS(left);
     $('#rb-ring').innerHTML = ringSVG(pct, 44, 5);
     if (mini) { $('#rc-time').textContent = fmtMMSS(left); $('#rc-ring').innerHTML = ringSVG(pct, 32, 4); $('#rest-chip').classList.toggle('done', left <= 0); }
@@ -2645,6 +2686,43 @@
   const bodyScrolls = () => { const h = document.documentElement; return (h.classList.contains('resting') || h.classList.contains('resting-min')) && !h.classList.contains('kb-open') && getComputedStyle(document.body).overflowY === 'auto'; };
   function pageScrollTo(top, smooth) { if (bodyScrolls()) document.body.scrollTo({ top, behavior: smooth ? 'smooth' : 'auto' }); else window.scrollTo(smooth ? { top, behavior: 'smooth' } : { top, left: 0 }); }
   function pageScrollBy(dy) { if (bodyScrolls()) document.body.scrollTop += dy; else window.scrollBy(0, dy); }
+  // v3.6.2 item 1: size the scroll box from the docked timer's real position instead of 100dvh minus a
+  // calculated reserve. Fixed elements sit on the layout viewport; the visible area is visualViewport, so the scroll
+  // box ends at the timer's top, or at the visible bottom if that is higher, minus a small gap.
+  function syncRestClip() {
+    const b = document.body, root = document.documentElement;
+    if (!bodyScrolls()) { b.classList.remove('rest-clip'); b.style.removeProperty('--rest-clip-h'); return; }
+    const bar = !$('#rest-bar').classList.contains('hidden') ? $('#rest-bar') : $('#rest-chip');
+    if (!bar || bar.classList.contains('hidden')) return;
+    const vv = window.visualViewport;
+    let visBottom = innerHeight;
+    if (vv && !root.classList.contains('kb-open')) visBottom = Math.min(visBottom, vv.offsetTop + vv.height);
+    const limit = Math.min(bar.getBoundingClientRect().top, visBottom) - 6;
+    const top = b.getBoundingClientRect().top;
+    const h = Math.max(160, Math.floor(limit - top));
+    b.style.setProperty('--rest-clip-h', h + 'px'); b.classList.add('rest-clip');
+  }
+  // v3.6.2 item 1: on first open, a tappable that straddles the bottom edge of the scroll area is pulled fully into
+  // view (scrolled up just enough), so nothing looks cut off by the timer. Only when the screen is at its top.
+  function revealCutTappables() {
+    if (!bodyScrolls()) return;
+    const b = document.body; if (!revealArmed) return; revealArmed = false; // only right after a screen opens or the timer appears / changes
+    const clipB = b.getBoundingClientRect().top + b.clientHeight;
+    let need = 0;
+    document.querySelectorAll('.view.active button, .view.active input, .view.active select, .view.active a, .view.active [role=button], .view.active [role=tab], .view.active [tabindex="0"]').forEach(e => {
+      if (e.closest('#ql-drawer') || !e.getClientRects().length) return;
+      const r = e.getBoundingClientRect();
+      if (r.top < clipB - 0.5 && r.bottom > clipB + 0.5 && r.height <= b.clientHeight - 8) need = Math.max(need, r.bottom - clipB + 6);
+    });
+    if (need > 0) b.scrollTop += Math.ceil(need);
+  }
+  let revealT = 0, revealArmed = true, wasRestClip = false;
+  ['wheel', 'touchmove', 'keydown'].forEach(ev => document.addEventListener(ev, () => { if (bodyScrolls()) revealArmed = false; }, { capture: true, passive: true })); // only the user's own scrolling cancels the reveal
+  function scheduleReveal(ms = 60) { revealArmed = true; clearTimeout(revealT); revealT = setTimeout(() => { syncRestClip(); requestAnimationFrame(() => revealCutTappables()); if (ms < 300) { clearTimeout(revealT2); revealT2 = setTimeout(() => { revealArmed = true; syncRestClip(); revealCutTappables(); }, 360); } }, ms); } // a second pass catches content that grows after images / charts load
+  let revealT2 = 0;
+  addEventListener('resize', () => { syncRestClip(); scheduleReveal(); });
+  addEventListener('orientationchange', () => setTimeout(() => { syncRestClip(); scheduleReveal(); }, 250));
+  if (window.visualViewport) { visualViewport.addEventListener('resize', () => { syncRestClip(); scheduleReveal(); }); visualViewport.addEventListener('scroll', () => syncRestClip()); }
   let wasBodyScroll = false;
   function syncPageScroller() { // keep your place when the timer appears or goes away
     const now = bodyScrolls(); if (now === wasBodyScroll) return;
@@ -2656,6 +2734,7 @@
   function syncRestBarSpace() {
     const bar = $('#rest-bar'); if (bar.classList.contains('hidden')) return;
     const h = Math.round(bar.getBoundingClientRect().height); if (h && h !== rbhPx) { rbhPx = h; document.documentElement.style.setProperty('--rbh', h + 'px'); }
+    syncRestClip();
   }
   function keepLogButtonClear() {
     if (!isHomeV() || (woLayer && !woLayer.closed)) return;
@@ -2673,11 +2752,11 @@
     keepAliveStop();
     const rfl = $('#rest-full'); if (rfl) { rfl.querySelector('#rf-label').textContent = 'Go!'; setTimeout(() => { if ($('#rest-full') && !restIv) closeSheet(); }, 1500); }
     $('#rest-label').textContent = 'Go!';
-    setTimeout(() => { if (!restIv) { $('#rest-bar').classList.add('hidden'); $('#rest-chip').classList.add('hidden'); document.documentElement.classList.remove('resting', 'resting-min'); syncPageScroller(); $('#rest-label').textContent = 'Rest'; } }, 2000);
+    setTimeout(() => { if (!restIv) { $('#rest-bar').classList.add('hidden'); $('#rest-chip').classList.add('hidden'); document.documentElement.classList.remove('resting', 'resting-min'); syncPageScroller(); syncRestClip(); $('#rest-label').textContent = 'Rest'; } }, 2000);
     if ($('#wo-rest')) renderWorkout();
     syncWakeLock();
   }
-  function stopRest() { keepAliveStop(); restPaused = null; if ($('#rest-full')) closeSheet(); mediaStop(); clearInterval(restIv); restIv = null; if (db.meta.rest) persistRest(); $('#rest-bar').classList.add('hidden'); $('#rest-chip').classList.add('hidden'); document.documentElement.classList.remove('resting', 'resting-min'); syncPageScroller(); if ($('#wo-rest')) renderWorkout(); syncWakeLock(); }
+  function stopRest() { keepAliveStop(); restPaused = null; if ($('#rest-full')) closeSheet(); mediaStop(); clearInterval(restIv); restIv = null; if (db.meta.rest) persistRest(); $('#rest-bar').classList.add('hidden'); $('#rest-chip').classList.add('hidden'); document.documentElement.classList.remove('resting', 'resting-min'); syncPageScroller(); syncRestClip(); if ($('#wo-rest')) renderWorkout(); syncWakeLock(); }
   function addRest(s) {
     if (!restIv) { if (s > 0) startRest(Math.max(15, s)); return; }
     if (restPaused != null) restPaused = Math.max(1000, restPaused + s * 1000);
@@ -2972,10 +3051,18 @@
     if (wc && wo) wc.textContent = fmtDuration(C.elapsedMs(wo.started_at));
   }
   function startClockTick() { clearInterval(clockIv); clockIv = setInterval(renderClock, 1000); }
+  // v3.6.2 item 3: a workout's duration runs from when the workout was started (saved on the session as wo_started_at
+  // when it finishes) to when it ended. Older sessions without it keep their session start.
+  function sessionStartFor(s) {
+    if (s.wo_started_at) return s.wo_started_at;
+    const wo = db.meta.workout;
+    if (wo && wo.started_at && wo.day === (s.day || C.dayKey(s.started_at)) && !s.ended_at) return wo.started_at;
+    return s.started_at;
+  }
   function summaryData() {
     const s = todaySession(); if (!s) return null;
     const sets = workingSets(sessionSets(s.id));
-    const startT = activeWorkout() ? activeWorkout().started_at : s.started_at;
+    const startT = sessionStartFor(s); // v3.6.2 item 3: same start as History
     const end = s.ended_at || nowISO();
     const base = C.baselineSets(sets, db.sets), baseEx = new Set(base.map(x => x.exercise_id)); // FIX 6
     const prs = sets.filter(x => isPRany(x) && !baseEx.has(x.exercise_id));
@@ -3554,7 +3641,7 @@
       const cause = woCloseCause || (navSweep ? 'home' : 'back'); woCloseCause = null;
       const w2 = activeWorkout(); if (!w2 || w2.showSummary) return;
       if (cause === 'back') setTimeout(() => whenIdle(askLeaveWorkout), 0);
-      else if (cause === 'home') setTimeout(() => toast(`Workout still running · ${savedText()}`, 'Resume', () => startWorkout(), 4500), 0);
+      else if (cause === 'home') setTimeout(() => showRunningNote(`Workout still running · ${savedText()}`), 0); // v3.6.2 item 4: in the Home flow, under the greeting
     });
     buzz(15);
     renderWorkout();
@@ -3800,13 +3887,13 @@
         const f = b.dataset.adj === 'w' ? 'w' : 'r';
         r[f] = Math.max(0, Math.round(((+r[f] || 0) + (f === 'w' ? stepFor('weight') : isTimedEx(slot.id) ? 5 : 1) * +b.dataset.d) * 100) / 100);
         rowEl.querySelector(`[data-in="${f}"]`).value = fmtNum(r[f]); buzz(6);
-        if (r.setId) { const s = db.sets.find(x => x.id === r.setId); if (s) { s.weight = +r.w; s.unit = U(); s.reps = +r.r; } }
-        save(); if (r.setId) refreshWoLive(); refreshWoAll(); paintWoNowLive(slot, rows, k);
+        if (r.setId) { const s = db.sets.find(x => x.id === r.setId); if (s) { s.weight = +r.w; s.unit = U(); s.reps = +r.r; carryEditedSet(s.id); } }
+        save(); if (r.setId) { refreshWoLive(); renderWorkout(); return; } refreshWoLive(); refreshWoAll(); paintWoNowLive(slot, rows, k);
       });
       rowEl.querySelectorAll('[data-in]').forEach(inp => {
         inp.addEventListener('focus', () => inp.select());
         inp.addEventListener('input', () => { const live = {}; rowEl.querySelectorAll('[data-in]').forEach(x => (live[x.dataset.in] = x.value)); paintWoNowLive(slot, rows, k, live); }); // v3.6.0 item 11
-        inp.addEventListener('change', () => { r[inp.dataset.in] = Math.max(0, parseFloat(inp.value) || 0); if (r.setId) { const s = db.sets.find(x => x.id === r.setId); if (s) { s.weight = +r.w; s.unit = U(); s.reps = +r.r; } } save(); if (r.setId) refreshWoLive(); refreshWoAll(); paintWoNowLive(slot, rows, k); });
+        inp.addEventListener('change', () => { r[inp.dataset.in] = Math.max(0, parseFloat(inp.value) || 0); if (r.setId) { const s = db.sets.find(x => x.id === r.setId); if (s) { s.weight = +r.w; s.unit = U(); s.reps = +r.r; carryEditedSet(s.id); save(); renderWorkout(); return; } } save(); if (r.setId) refreshWoLive(); refreshWoAll(); paintWoNowLive(slot, rows, k); });
       });
       const hb = rowEl.querySelector('[data-hold]'); if (hb) hb.onclick = () => openHoldTimer(sec => { r.r = sec; if (r.setId) { const s = db.sets.find(x => x.id === r.setId); if (s) s.reps = sec; } save(); renderWorkout(); }, r.r);
       rowEl.querySelector('[data-done]').onclick = () => toggleWorkoutSet(slot, rows, k);
@@ -3823,6 +3910,16 @@
       wr.querySelector('#wr-open').onclick = () => openRestFull();
       wr.querySelector('#wr-minus').onclick = () => addRest(-15);
       wr.querySelector('#wr-pause').onclick = () => toggleRestPause(); // FIX 4
+    }
+  }
+  // v3.6.2 item 5: after a logged set's weight (or reps) is edited, later sets that aren't logged yet take the new value
+  function carryEditedSet(setId) {
+    const wo = activeWorkout(); if (!wo || !wo.rows) return;
+    const s = db.sets.find(x => x.id === setId); if (!s || C.normKind(s.kind) === 'warmup') return;
+    for (const key of Object.keys(wo.rows)) {
+      const rows = wo.rows[key] || [], k = rows.findIndex(r => r.setId === setId); if (k < 0) continue;
+      rows[k].w = w(s); rows[k].r = s.reps;
+      for (let j = k + 1; j < rows.length; j++) if (!rows[j].setId && rows[j].touched !== true && C.normKind(rows[j].kind) !== 'warmup') { rows[j].w = w(s); }
     }
   }
   function toggleWorkoutSet(slot, rows, k) {
@@ -3874,7 +3971,8 @@
       return;
     }
     stopRest();
-    s.ended_at = nowISO(); s.title = woDay().title; // v2.0.0: the workout keeps its name · v3.6.1 item 3: the workout finished last today names the session
+    s.ended_at = nowISO(); s.title = woDay().title;
+    { const woS = db.meta.workout; if (woS && woS.started_at && !s.wo_started_at) s.wo_started_at = woS.started_at; } // v3.6.2 item 3 // v2.0.0: the workout keeps its name · v3.6.1 item 3: the workout finished last today names the session
     wo.showSummary = true; save(); afterWorkoutBackup(); // v2.2.0
     syncWakeLock(); // UPGRADE 2: workout over → release the wake lock
     renderWorkoutSummary();
@@ -5299,12 +5397,13 @@
     $('#plan-len-blurb').textContent = C.PLAN_META[pd].blurb;
     $('#plan-seg2').innerHTML = planSegHTML();
     const week = C.weekPlan(pd, db.planCustom), todayDow = nowDate().getDay();
+    const fst = todayFinishedState(), finToday = fst.finished || fst.allDone; // v3.6.2 item 6: same logic as Home
     const wk0 = C.weekStart(nowDate()); const dateOf = dow => { const d = new Date(wk0); d.setDate(wk0.getDate() + ((dow + 6) % 7)); return d.getDate(); };
     $('#week-plan').innerHTML = week.map(day => {
       const thumbs = day.rest ? '' : (day.exercises || []).slice(0, 3).map(e => `<span data-ph="${esc(e.name || '')}"><img src="${esc(e.image1)}" alt="" loading="lazy"></span>`).join('');
       return `<button type="button" class="week-day${day.weekday === todayDow ? ' today' : ''}${day.rest ? ' rest' : ''}" data-dow="${day.weekday}" data-open="${day.weekday}">
         <span class="wd-pill">${esc(day.dayShort)}<small>${day.weekday === todayDow ? 'TODAY' : dateOf(day.weekday)}</small></span>
-        <span class="wd-main"><b>${esc(day.title)}</b>${day.rest ? `<small class="mute">${esc(day.note || 'Rest')}</small>` : `<span class="mchips">${muscleChipsFor(day, 2)}</span>`}</span>
+        <span class="wd-main"><b>${esc(day.title)}${day.weekday === todayDow && !day.rest && finToday ? `<span class="wd-fin">${icon('check')}Finished</span>` : ''}</b>${day.rest ? `<small class="mute">${esc(day.note || 'Rest')}</small>` : `<span class="mchips">${muscleChipsFor(day, 2)}</span>`}</span>
         <span class="wd-thumbs" aria-hidden="true">${thumbs}</span><span class="chev">${icon('right')}</span></button>`;
     }).join('');
     renderRoutines(); // FEATURE 5
