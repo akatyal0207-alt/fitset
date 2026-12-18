@@ -5959,3 +5959,16 @@
     if (window.__llBootFail) window.__llBootFail(window.__llBootError);
   }).finally(() => { window.__llBooting = false; });
 })();
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('./sw.js').then((reg) => {
+    reg.update(); // हर बार ऐप खुलने पर नया अपडेट चेक करेगा
+  });
+
+  let refreshing = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!refreshing) {
+      refreshing = true;
+      window.location.reload(); // नया वर्शन आते ही अपने आप रीलोड
+    }
+  });
+}
