@@ -116,7 +116,7 @@ window.addEventListener('appinstalled', function () {
    Then one playful move: spring + spin, a glow burst, a ring, a few sparkles, the name bounces in, ONE fade to Home.
    Opened in a normal browser tab (no native splash) the logo spins in small -> full with blur clearing instead. */
 html.splashing,html.splashing body{background:#09090b}
-#splash{position:fixed;inset:0;z-index:2000;overflow:hidden;margin:0;background:#09090b;color:#f4f4f5;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,system-ui,sans-serif;-webkit-user-select:none;user-select:none;cursor:pointer;opacity:1;visibility:visible;--land:.42s;animation:spFailsafe 1.2s linear forwards}
+#splash{position:fixed;inset:0;z-index:2000;overflow:hidden;margin:0;background:#09090b;color:#f4f4f5;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,system-ui,sans-serif;-webkit-user-select:none;user-select:none;cursor:pointer;opacity:1;visibility:visible;--land:.42s;animation:spFailsafe 2.6s linear forwards}
 #splash .sp-stage{position:absolute;left:50%;top:50%;width:128px;height:128px;margin:-64px 0 0 -64px}
 #splash .sp-glow{position:absolute;left:50%;top:50%;width:320px;height:320px;margin:-160px 0 0 -160px;border-radius:50%;background:radial-gradient(circle closest-side,rgba(62,207,255,.42) 0%,rgba(26,167,224,.16) 45%,rgba(26,167,224,0) 100%);opacity:0;pointer-events:none;animation:spGlow 1.4s ease-out var(--land) both}
 #splash .sp-ring{position:absolute;left:50%;top:50%;width:136px;height:136px;margin:-68px 0 0 -68px;border-radius:50%;border:2px solid rgba(122,240,255,.8);opacity:0;animation:spRing .6s cubic-bezier(.2,.7,.3,1) calc(var(--land) + .04s) both}
@@ -214,26 +214,27 @@ html.ll-standalone #splash .sp-logo{animation:spPop 1.05s ease-in-out both}
     }
   }
   window.__llHideSplash = hide;
-  // skip on update reload, bfcache restore, or repeat visit the same local day
-  var nowD = new Date(), dayStr = nowD.getFullYear() + '-' + String(nowD.getMonth() + 1).padStart(2, '0') + '-' + String(nowD.getDate()).padStart(2, '0');
+  // show full spinning intro on fresh app launch (and after closing/reopening), skip on refreshes or update reload
+  var isReload = false;
+  try { var nav = performance.getEntriesByType && performance.getEntriesByType('navigation')[0]; isReload = !!(nav && nav.type === 'reload'); } catch (e) {}
   try { if (ss('ll.skipSplash')) { ss('ll.skipSplash', null); hide(true); return; } } catch (e) {}
-  try { if (window.localStorage && localStorage.getItem('fitset.splash.day') === dayStr) { hide(true); return; } } catch (e) {}
-  try { if (window.localStorage) localStorage.setItem('fitset.splash.day', dayStr); } catch (e) {}
+  try { if (isReload || ss('fitset.splash.seen')) { hide(true); return; } } catch (e) {}
+  try { ss('fitset.splash.seen', '1'); } catch (e) {}
   window.addEventListener('pageshow', function (e) { if (e.persisted) hide(true); });
   el.addEventListener('click', function () { hide(); });
   document.addEventListener('keydown', function (e) {
     if (!done && (e.key === 'Enter' || e.key === ' ' || e.key === 'Escape')) { e.preventDefault(); hide(); }
   });
-  var t0 = Date.now(), min = reduce ? 350 : (standalone ? 750 : 650);
+  var t0 = Date.now(), min = reduce ? 550 : (standalone ? 1650 : 1500);
   function maybeHide() {
     if (done) return;
     var waited = Date.now() - t0, home = false;
     try { home = !window.__llBooting && !!window.__llHomeReady; } catch (e) {}
-    if (waited >= min && (home || waited >= 1100)) hide();
+    if (waited >= min && (home || waited >= 2500)) hide();
     else setTimeout(maybeHide, 40);
   }
   setTimeout(maybeHide, min);
-  setTimeout(function () { if (!done) hide(); setTimeout(function () { if (el && el.parentNode) try { remove(); } catch (e) {} }, 350); }, 1200);
+  setTimeout(function () { if (!done) hide(); setTimeout(function () { if (el && el.parentNode) try { remove(); } catch (e) {} }, 400); }, 3000);
 })();
 </script>
 <div id="app">
