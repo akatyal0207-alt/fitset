@@ -2266,3 +2266,15 @@ html.resting .rest-bar .rest-open{gap:4px}}
 #view-home:has(#wo-running:not(.hidden)) .hero{padding-top:12px;padding-bottom:12px}
 #view-home:has(#wo-running:not(.hidden)) .launch{gap:6px}
 #view-home:has(#wo-running:not(.hidden)) .home-top{padding-bottom:2px}
+
+/* ===================== v3.7.1 ===================== */
+/* Bug 5: while the workout's docked rest timer shows, the workout scroll area gets extra bottom padding
+   (timer height + safe area), so the last set rows and buttons can always be scrolled fully into view and tapped. */
+#workout.wo-resting .wo-scroll{padding-bottom:calc(var(--wo-rest-h, 150px) + var(--safe-b, 0px) + 12px);scroll-padding-bottom:calc(var(--wo-rest-h, 150px) + var(--safe-b, 0px) + 12px)}
+#workout.wo-resting .wo-grid.list-mode .wo-all{padding-bottom:calc(var(--wo-rest-h, 150px) + 12px)}
+/* Bug 2: saved unfinished workouts in History → Sessions */
+.sess-saved{display:flex;align-items:center;gap:10px;cursor:default}
+.sess-saved > span{flex:1 1 auto;min-width:0}
+.sess-saved .saved-resume{flex:0 0 auto;min-height:48px;min-width:96px;display:inline-flex;align-items:center;justify-content:center;gap:6px}
+.stale-wo .lv-btns button{min-height:52px}
+.stale-wo #sw-cancel{min-height:48px}

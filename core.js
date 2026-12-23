@@ -374,7 +374,7 @@
   }
   /** CSV rows (header first). New columns are appended at the END so old spreadsheets keep working. */
   // v3.6.0 item 6: utc_offset (e.g. -08:00) + logged_at (ISO 8601 with that offset) appended; date/time stay as they were
-  const CSV_HEADER = ['date', 'time', 'exercise', 'weight', 'unit', 'reps', 'est_1rm', 'session_date', 'set_type', 'rpe', 'rir', 'utc_offset', 'logged_at', 'duration_unit', 'hold_seconds'];
+  const CSV_HEADER = ['date', 'time', 'exercise', 'weight', 'unit', 'reps', 'est_1rm', 'session_date', 'set_type', 'rpe', 'rir', 'duration_unit', 'hold_seconds', 'utc_offset', 'logged_at']; // v3.7.1: hold columns before utc_offset/logged_at so the v3.6.0 layout (… utc_offset, logged_at last) is kept
   const isoOffset = min => (min < 0 ? '-' : '+') + p2(Math.floor(Math.abs(min) / 60)) + ':' + p2(Math.abs(min) % 60);
   function csvRows(d) {
     const ex = new Map((d.exercises || []).map(e => [e.id, e])), ses = new Map((d.sessions || []).map(x => [x.id, x]));
@@ -386,8 +386,8 @@
       const isHold = !!(s.t === 1 || s.duration_unit === 'seconds');
       rows.push([lp.date, lp.time, (ex.get(s.exercise_id) || {}).name || '', s.weight, s.unit || 'lb', s.reps,
         isHold ? 0 : Math.round(e1rm(+s.weight, +s.reps) * 10) / 10, sess ? (sess.day || dayKey(sess.started_at)) : '', kindName(s.kind),
-        normRpe(s.rpe) == null ? '' : normRpe(s.rpe), normRir(s.rir) == null ? '' : normRir(s.rir), off, `${lp.date}T${lp.time}:${sec}${off}`,
-        isHold ? 'seconds' : '', isHold ? (+s.reps || 0) : '']);
+        normRpe(s.rpe) == null ? '' : normRpe(s.rpe), normRir(s.rir) == null ? '' : normRir(s.rir),
+        isHold ? 'seconds' : '', isHold ? (+s.reps || 0) : '', off, `${lp.date}T${lp.time}:${sec}${off}`]);
     }
     return rows;
   }
@@ -706,6 +706,23 @@
   function weekStart(d) { // Monday 00:00 local
     d = new Date(d); d.setHours(0, 0, 0, 0);
     const dow = (d.getDay() + 6) % 7; d.setDate(d.getDate() - dow); return d;
+  }
+  /** v3.7.1: ONE weekly workout count for Home and Progress. Counts valid FINISHED workouts (sessions the caller
+      already filtered with isCompletedSession) whose LOCAL day falls in the week that contains now.
+      weekStartDay: 0 = Sunday to 6 = Saturday (default 1 = Monday). Local timezone throughout. */
+  function getWorkoutsThisWeek(sessions, weekStartDay, now = new Date()) {
+    const sd = Number.isInteger(weekStartDay) && weekStartDay >= 0 && weekStartDay <= 6 ? weekStartDay : 1;
+    const start = new Date(now); start.setHours(0, 0, 0, 0);
+    start.setDate(start.getDate() - ((start.getDay() - sd + 7) % 7));
+    const end = new Date(start); end.setDate(start.getDate() + 7);
+    const a = dayKey(start), b = dayKey(end), seen = new Set();
+    for (const s of sessions || []) {
+      if (!s) continue;
+      const k = s.day || (s.started_at ? dayKey(new Date(s.started_at)) : null);
+      if (!k || k < a || k >= b) continue;
+      seen.add(s.id != null ? s.id : s);
+    }
+    return seen.size;
   }
   function daysBetween(a, b) { // calendar days from a to b
     const A = new Date(a); A.setHours(0, 0, 0, 0);
@@ -1552,7 +1569,7 @@
     SPEC_PLATES, ALL_PLATES, BAR_CHOICES, normPlates, normBar, loadStep, warmupQueue, targetNudge, restFor, qlSupersetStep, ssTag, normRoutine,
     MEAS_KEYS, CHECK_KEYS, normMeasurement, normCheckins, convLen, measureTrend, musclesWorked, recapText,
     normName, similarity, findMatch, parsePhrase, wordsToDigits, e1rm, linreg,
-    dayKey, weekStart, daysBetween, weeklyStreak, toCSV, convert,
+    dayKey, weekStart, getWorkoutsThisWeek, daysBetween, weeklyStreak, toCSV, convert,
     // v0.4.0
     parseVoiceSet, formatSetPill, normKind, kindLetter, kindName, isWorkingSet, workingSets, bestE1rm, workingSetCounts, volumeOf,
     isQuotaError, safeWrite, backupStatus, snoozeUntil, BACKUP_EVERY_WORKOUTS, BACKUP_EVERY_DAYS, BACKUP_SNOOZE_DAYS,

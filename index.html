@@ -46,12 +46,12 @@ window.addEventListener('appinstalled', function () {
 <link rel="apple-touch-icon" sizes="167x167" href="icons/apple-touch-icon-167.png">
 <link rel="apple-touch-icon" sizes="152x152" href="icons/apple-touch-icon-152.png">
 <link rel="apple-touch-icon" sizes="120x120" href="icons/apple-touch-icon-120.png">
-<link rel="stylesheet" href="styles.css?v=3.7.0">
-<link rel="stylesheet" href="signin.css?v=3.7.0">
+<link rel="stylesheet" href="styles.css?v=3.7.1">
+<link rel="stylesheet" href="signin.css?v=3.7.1">
 <script>
 /* Boot guard: never leave a half-loaded app on screen. Runs before anything else and does not depend on app.js or styles.css. */
 (function () {
-  var V = '3.7.0', SS = window.sessionStorage;
+  var V = '3.7.1', SS = window.sessionStorage;
   window.__LL_EXPECT = V;
   // v3.3.5: installed app (launched from the home screen) -> the intro starts from Android's own splash picture
   try { if ((window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true) document.documentElement.classList.add('ll-standalone'); } catch (e) {}
@@ -604,7 +604,7 @@ html.ll-standalone #splash .sp-logo{animation:spPop 1.05s ease-in-out both}
       <div class="set-row"><span>My exercises<small id="ex-count"></small></span>
         <button id="manage-ex" class="pill-btn" type="button">Rename / delete</button></div>
       <div class="set-row"><span>Time zone<small id="tz-status" aria-live="polite">Checking…</small></span><button id="tz-btn" class="pill-btn" type="button">Change</button></div>
-      <div class="set-row"><span>App version<small id="upd-status">FitSet v3.7.0</small></span>
+      <div class="set-row"><span>App version<small id="upd-status">FitSet v3.7.1</small></span>
         <button id="update-btn" class="pill-btn" type="button">Check for updates</button></div>
       <div class="set-row"><span>Erase everything<small>a snapshot is saved first</small></span>
         <button id="wipe-btn" class="danger small" type="button">Erase</button></div>
@@ -649,18 +649,18 @@ html.ll-standalone #splash .sp-logo{animation:spPop 1.05s ease-in-out both}
 <div id="pr-burst" class="pr-burst hidden" role="button" tabindex="-1" aria-label="New PR. Tap to see the chart">New PR!</div>
 <canvas id="confetti" class="confetti hidden" aria-hidden="true"></canvas>
 
-<script src="exlib.js?v=3.7.0"></script>
-<script src="posture.js?v=3.7.0"></script>
-<script src="plan.js?v=3.7.0"></script>
-<script src="core.js?v=3.7.0"></script>
-<script src="store.js?v=3.7.0"></script>
-<script src="firebase-config.js?v=3.7.0"></script>
-<script src="auth-core.js?v=3.7.0"></script>
-<script src="firebase-loader.js?v=3.7.0"></script>
-<script src="auth.js?v=3.7.0"></script>
-<script src="usage.js?v=3.7.0"></script>
-<script src="signin-ui.js?v=3.7.0"></script>
-<script src="ai.js?v=3.7.0"></script>
-<script src="app.js?v=3.7.0"></script>
+<script src="exlib.js?v=3.7.1"></script>
+<script src="posture.js?v=3.7.1"></script>
+<script src="plan.js?v=3.7.1"></script>
+<script src="core.js?v=3.7.1"></script>
+<script src="store.js?v=3.7.1"></script>
+<script src="firebase-config.js?v=3.7.1"></script>
+<script src="auth-core.js?v=3.7.1"></script>
+<script src="firebase-loader.js?v=3.7.1"></script>
+<script src="auth.js?v=3.7.1"></script>
+<script src="usage.js?v=3.7.1"></script>
+<script src="signin-ui.js?v=3.7.1"></script>
+<script src="ai.js?v=3.7.1"></script>
+<script src="app.js?v=3.7.1"></script>
 </body>
 </html>
