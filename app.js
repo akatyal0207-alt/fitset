@@ -23,7 +23,7 @@
 (() => {
   'use strict';
   const C = window.Core;
-  const VERSION = '3.8.2'; // keep in sync with index.html ?v= and sw.js VERSION
+  const VERSION = '3.8.3'; // keep in sync with index.html ?v= and sw.js VERSION
   const KEY = 'liftlog.v1';
   const $ = s => document.querySelector(s);
   const $$ = s => [...document.querySelectorAll(s)];
@@ -411,6 +411,24 @@
     const lastSid = sets[sets.length - 1].session_id;
     return sets.filter(s => s.session_id === lastSid);
   }
+  // v3.8.3: ONE source for "last time" in a workout: the working sets of this exercise from the most recent
+  // FINISHED session that contains it. Earlier finished sessions from today count too (the older prevSessionSets skipped
+  // all of today). The active workout's own unfinished session(s) and kept unfinished sessions never count as "last time".
+  function lastTimeSets(exId) {
+    if (!exId) return [];
+    const wo = activeWorkout();
+    const own = new Set(wo && !wo.showSummary ? woSessionsFor(wo).filter(x => !x.ended_at).map(x => x.id) : []);
+    const kept = keptSessionIds();
+    const todayK = C.dayKey(nowDate());
+    const fin = db.sessions.filter(x => !own.has(x.id) && !kept.has(x.id) && (x.ended_at || (x.day || C.dayKey(x.started_at)) < todayK));
+    const byId = new Map(fin.map(x => [x.id, x]));
+    const sets = workingSets(setsOf(exId)).filter(x => byId.has(x.session_id));
+    if (!sets.length) return [];
+    const when = x => String(x.ended_at || x.started_at || '');
+    let lastSid = null, lastT = '';
+    for (const x of sets) { const t = when(byId.get(x.session_id)); if (lastSid == null || t >= lastT) { lastSid = x.session_id; lastT = t; } }
+    return sets.filter(x => x.session_id === lastSid);
+  }
   const doneTodayFor = planEx => { const e = dbExFor(planEx); if (!e) return 0; return todaySessions().reduce((a, t) => a + workingSets(sessionSets(t.id)).filter(s => s.exercise_id === e.id).length, 0); };
   const libFor = e => C.EXERCISES[e.id] || C.hydrateItem({ id: e.id }) || null;
   const muscleClass = m => 'm-' + String(m || '').toLowerCase().replace(/[^a-z]/g, '');
@@ -534,6 +552,7 @@
   const VIEW_IDS = { home: 'view-home', log: 'view-home', plan: 'view-plan', history: 'view-history', settings: 'view-settings', lift: 'view-lift', session: 'view-session', mobility: 'view-mobility', path: 'view-path', diet: 'view-diet' }; // v3.5.0 + diet
   const TAB_OF = { home: 'home', log: 'home', plan: 'plan', history: 'history', settings: 'settings', lift: 'history', session: 'history', mobility: 'plan', path: 'home', diet: 'home' };
   let liftId = null, sessionId = null;
+  let suppFrom = null; // v3.8.3: bottom-tab highlight while the Supplement Guide is open (null = none)
   function showView(v, a = null) {
     if (!VIEW_IDS[v]) v = 'home';
     const changed = NAV.view !== v || NAV.arg !== a;
@@ -554,7 +573,9 @@
     else if (v === 'settings') renderSettings();
     else renderLog();
     $$('.view').forEach(el => el.classList.toggle('active', el.id === VIEW_IDS[v]));
-    $$('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === TAB_OF[v]));
+    if (v === 'supp' && prevV !== 'supp') suppFrom = TAB_OF[prevV] || null; // v3.8.3: remember where the Supplement Guide was opened from
+    const tabOn = v === 'supp' ? suppFrom : TAB_OF[v];
+    $$('.tabs button').forEach(b => b.classList.toggle('on', !!tabOn && b.dataset.tab === tabOn));
     if (changed && !homeSwap) pageScrollTo(0);
     scheduleReveal(); // v3.6.2 item 1
   }
@@ -4020,6 +4041,7 @@
     const i = Math.max(0, Math.min(slots.length - 1, wo.idx || 0)); wo.idx = i;
     const slot = slots[i]; const next = slots[i + 1];
     const { rows, prev, sugg } = woRowsFor(slot);
+    const lastT = lastTimeSets((dbExFor(slot) || {}).id || ''); // v3.8.3: Previous column + "Last time" line share one source
     const gs = C.supersetGroups(slots.map(x => x.superset)), g = gs[i]; // PILLAR 1
     const dots = slots.map((s, k) => { const d = woDoneFor(s) >= (+s.sets || 0); return `<button type="button" data-goto="${k}" class="${k === i ? 'cur' : d ? 'done' : isSkipped(s) ? 'skip' : ''}${gs[k] ? ' ss ss-' + gs[k].letter.toLowerCase() : ''}" aria-label="Exercise ${k + 1}: ${esc(s.name)}${gs[k] ? ', ' + ssName(gs[k]) : ''}"></button>`; }).join('');
     const effRow = S().effort !== 'off' ? rows.reduce((a, r, k) => (r.setId && C.normKind(r.kind) !== 'warmup' ? k : a), -1) : -1; // PILLAR 3
@@ -4030,7 +4052,7 @@
     const rowsHTML = rows.map((r, k) => {
       const kk = C.normKind(r.kind) || '';
       if (kk !== 'warmup') wn++;
-      const p = kk === 'warmup' ? null : prev[wn - 1]; // v2.1.0: working set N ↔ last time's working set N (warm-ups show their ramp %)
+      const p = kk === 'warmup' ? null : lastT[wn - 1]; // v2.1.0: working set N ↔ last time's working set N (warm-ups show their ramp %)
       const set = r.setId ? db.sets.find(x => x.id === r.setId) : null, pr = set && isPRany(set);
       // v2.1.0: tap the badge to cycle 1 → W (warm-up) → F (failure) → D (drop) → 1
       const badge = kk === 'warmup' ? '<b class="k-w">W</b>' : kk === 'failure' ? '<b class="k-f">F</b>' : kk === 'drop' ? '<b class="k-d">D</b>' : `<b class="k-n">${wn}</b>`;
@@ -4059,11 +4081,11 @@
               <span class="wo-ex-btns"><button type="button" class="form-btn" data-form="${esc(slot.id)}">${icon('info')}Form</button><button type="button" class="icon-btn wo-more" id="wo-menu" aria-label="Exercise options: replace, skip, reorder, add">${icon('more')}</button></span></div>${isSkipped(slot) ? `<div class="wo-skip-note">${icon('skipf')}Skipped for today. Log a set to bring it back, or use ⋯ → Un-skip.</div>` : ''}
             <div class="wo-target"><span class="big">${esc(srText(slot))}</span>${mus}${watchBtn(slot)}</div>
             ${slot.block ? blockChipHTML(slot.block) : ''}
-            ${prev.length ? `<div class="wo-prev">Last time: <b>${esc(prev.map(setLabel).join(', '))}</b></div>` : `<div class="wo-prev">First time? Start light and nail the form.${!slot.block && libOf(slot.id) && !['bodyweight', 'band'].includes((C.EXERCISES[libOf(slot.id)] || {}).equipment) && !rows.some(r => r.setId) ? ` <button type="button" class="pill-btn est-btn" id="wo-start-est">${icon('info')}Starting weight?</button>` : ''}</div>`}
+            ${lastT.length ? `<div class="wo-prev">Last time: <b>${esc(lastT.map(setLabel).join(', '))}</b></div>` : `<div class="wo-prev">First time? Start light and nail the form.${!slot.block && libOf(slot.id) && !['bodyweight', 'band'].includes((C.EXERCISES[libOf(slot.id)] || {}).equipment) && !rows.some(r => r.setId) ? ` <button type="button" class="pill-btn est-btn" id="wo-start-est">${icon('info')}Starting weight?</button>` : ''}</div>`}
             ${(() => { const note = (dbExFor(slot) || {}).note || ''; return `<details class="wo-notes ex-notes${note ? ' has' : ''}"${note ? ' open' : ''}><summary>${icon('info')}<span>Notes</span><small>${note ? '' : 'Seat height, grip, cues…'}</small></summary><textarea id="wo-note" rows="2" maxlength="1000" placeholder="Seat height, grip width, what to feel…" aria-label="Notes for ${esc(slot.name)}">${esc(note)}</textarea></details>`; })()}
             ${slot.block ? '' : coachHTML(slot, sugg)}
             ${g ? `<div class="wo-ss-note">${icon('layers')}${esc(ssName(g))}: ${g.members.map(m => esc(slots[m].name)).join(' → ')}. No rest between them; rest after the round.</div>` : ''}
-            <div class="set-card" id="set-card"><div class="set-card-h"><b>Sets</b><span class="sc-btns">${heavyBarbell(slot) ? `<button type="button" class="pill-btn" id="wo-warmup">${icon('flame')}+ Warm-up sets</button>` : ''}${prev.length ? `<button type="button" class="pill-btn" id="wo-copy-all">${icon('copy')}Copy all</button>` : ''}</span></div>
+            <div class="set-card" id="set-card"><div class="set-card-h"><b>Sets</b><span class="sc-btns">${heavyBarbell(slot) ? `<button type="button" class="pill-btn" id="wo-warmup">${icon('flame')}+ Warm-up sets</button>` : ''}${lastT.length ? `<button type="button" class="pill-btn" id="wo-copy-all">${icon('copy')}Copy all</button>` : ''}</span></div>
             <div class="set-table"><div class="set-hd"><span>Set</span><span>Previous</span><span>${tmEx ? 'Hold' : U()}</span><span>${tmEx ? 'Seconds' : 'Reps'}</span><span>✓</span></div>${rowsHTML}</div></div>
             ${effSet ? `<div class="wo-eff"><small>Effort for set ${effRow + 1} (optional)</small>${effortHTML('effort-wo', S().effort, S().effort === 'rpe' ? effSet.rpe ?? null : effSet.rir ?? null)}</div>` : ''}
             <p class="fine kind-hint">Tap a set number to mark it <b class="k-w">W</b> warm-up, <b class="k-f">F</b> failure or <b class="k-d">D</b> drop set. Tap a Previous number to copy it. Warm-ups don’t count toward volume or PRs.</p>
@@ -4075,7 +4097,7 @@
           </div>
         </div>
       </div></div>
-      <div class="wo-bar">${woNowHTML(slot, rows, prev, next, allDone, resting)}<button type="button" class="secondary" id="wo-prev" ${i === 0 ? 'disabled' : ''}>${icon('prev')}Previous</button>
+      <div class="wo-bar">${woNowHTML(slot, rows, lastT, next, allDone, resting)}<button type="button" class="secondary" id="wo-prev" ${i === 0 ? 'disabled' : ''}>${icon('prev')}Previous</button>
         ${next ? `<button type="button" class="${rows.some(r => !r.setId) && !isSkipped(slot) ? 'secondary' : 'primary'}" id="wo-next"><span class="nx-t"><b>Next exercise</b><small>${esc(next.name)}</small></span>${icon('next')}</button>` : `<button type="button" class="primary" id="wo-finish2">${icon('check')}Finish workout</button>`}</div>
       ${resting ? `<div class="wo-rest dock" id="wo-rest" role="timer" aria-label="Rest timer">
         <div class="wr-top"><button type="button" class="wr-open" id="wr-open" aria-label="Open the full rest timer"><span class="wr-ring" id="wr-ring"></span><span class="wr-t"><small class="rs-next">${esc(restNext || (rows.some(r => !r.setId) ? `Next: set ${rows.findIndex(r => !r.setId) + 1} of ${slot.name}` : next ? `Next: ${next.name}` : 'Then finish!'))}</small><b id="wr-time">0:00</b></span></button>
@@ -4147,7 +4169,7 @@
   function bindWorkout(slot, rows) {
     const est = $('#wo-start-est'); // v2.2.0 FEATURE 6
     if (est) est.onclick = () => openStartHelper(libOf(slot.id), r => { if (r.bodyweight) return; rows.forEach(x => { if (!x.setId && C.normKind(x.kind) !== 'warmup') { x.w = r.w; x.r = r.r; x.u = U(); } }); save(); renderWorkout(); toast(`Estimate filled in: ${fmtNum(r.w)} ${U()} × ${r.r}. Adjust after your first set.`); });
-    const prev = prevSessionSets((dbExFor(slot) || {}).id || '') || [];
+    const prev = lastTimeSets((dbExFor(slot) || {}).id || '') || []; // v3.8.3: same source as the Previous column / Last time line
     const el = $('#workout'); const wo = activeWorkout();
     el.querySelector('#wo-back').onclick = () => closeWorkout('back');
     const vw = el.querySelector('#wo-view'); if (vw) vw.onclick = () => { const on = woListMode(); S().wo_view = Object.assign({}, S().wo_view || {}, { [woWide() ? 'wide' : 'narrow']: on ? 'focus' : 'list' }); save(); renderWorkout(); el.querySelector('.wo-scroll').scrollTop = 0; buzz(6); };
@@ -4843,8 +4865,16 @@
   }
 
   // ---------------- SMART RECAP: compare with your last similar workout (only real data) ----------------
+  // v3.8.3: the recap's comparison reference = ONE previous comparable session (the most recent earlier finished session
+  // that shares at least half of this session's exercises). Only finished sessions count; the compared session itself never does; the reference volume is that one session's own sets (never a same-day total).
+  function recapPrevSession(s) {
+    if (!s) return null;
+    const list = completedSessions().concat(s.ended_at ? [] : [s]).filter((x, i, a) => a.findIndex(y => y.id === x.id) === i);
+    const prev = C.similarSession(s.id, list, db.sets);
+    return prev && prev.id !== s.id ? prev : null;
+  }
   function recapCompareHTML(d) {
-    const s = d.s, prev = C.similarSession(s.id, completedSessions().concat(s.ended_at ? [] : [s]).filter((x, i, a) => a.findIndex(y => y.id === x.id) === i), db.sets);
+    const s = d.s, prev = recapPrevSession(s);
     const st = C.weeklyStreak(finishedDates(), S().weekly_target, nowDate()); st.thisWeek = C.getWorkoutsThisWeek(completedSessions(), S().week_start, nowDate()); // v3.7.1
     const cons = `<li id="sum-week"><span>This week</span><b>${st.thisWeek} of ${pluralize(st.target, 'workout')}${st.thisWeek >= st.target ? ' · goal hit' : ''}</b></li>`;
     if (!prev) return `<div class="sum-cmp" id="sum-cmp"><small>Compared with last time</small><ul class="dc-rows">${cons}<li><span>Comparison</span><b class="fine">First workout like this one. Next time you’ll see the change.</b></li></ul></div>`;
@@ -4857,7 +4887,7 @@
       <li><span>Working sets</span><b>${d.sets.length}<small>vs ${pSets.length}</small></b></li>${hl}${cons}</ul></div>`;
   }
   function similarPrevFor(d) {
-    const s = d.s; return C.similarSession(s.id, completedSessions().concat(s.ended_at ? [] : [s]).filter((x, i, a) => a.findIndex(y => y.id === x.id) === i), db.sets);
+    return recapPrevSession(d.s); // v3.8.3: same reference as the comparison line
   }
   function sumStatsHTML(d) { // v2.1.0: the 4 numbers that matter
     const prev = similarPrevFor(d), pVol = prev ? C.volumeOf(workingSets(sessionSets(prev.id)), w) : 0, pct = pVol ? Math.round((d.vol - pVol) / pVol * 100) : null;
