@@ -23,7 +23,7 @@
 (() => {
   'use strict';
   const C = window.Core;
-  const VERSION = '3.8.1'; // keep in sync with index.html ?v= and sw.js VERSION
+  const VERSION = '3.8.2'; // keep in sync with index.html ?v= and sw.js VERSION
   const KEY = 'liftlog.v1';
   const $ = s => document.querySelector(s);
   const $$ = s => [...document.querySelectorAll(s)];
@@ -243,6 +243,7 @@
     const skipKept = keptSessionIds();
     let s = forceNew ? null : todaySessions().find(x => !x.ended_at && !skipKept.has(x.id));
     if (!s && !forceNew) s = todaySession();
+    if (s && skipKept.has(s.id)) s = null; // v3.8.2: never log a new workout's sets into a kept unfinished session saved beside it
     if (!s || (forceNew && s.ended_at)) {
       s = { id: uid(), day: woDayKey(), started_at: nowISO() }; // v3.7.1: resumed earlier-day workout keeps its own day
       db.sessions.push(s);
@@ -254,7 +255,8 @@
   // (sessions started at/after this workout began). Sets from the earlier finished workout stay in History but never
   // show as ticked rows or add to this workout's live volume. wo.fresh is saved inside db.meta.workout (no new keys).
   function woSessionsFor(wo) {
-    const list = wo && wo.resumed ? db.sessions.filter(x => (x.day || C.dayKey(x.started_at)) === wo.day) : todaySessions();
+    let list = wo && wo.resumed ? db.sessions.filter(x => (x.day || C.dayKey(x.started_at)) === wo.day) : todaySessions();
+    { const skip = keptSessionIds(); if (skip.size) list = list.filter(x => !skip.has(x.id)); } // v3.8.2: kept unfinished sessions saved beside this workout are not part of it
     if (!wo || !wo.fresh || !wo.started_at) return list;
     // sessions that were already finished when this workout started are excluded (by id; clock-independent)
     const prior = new Set(Array.isArray(wo.prior) ? wo.prior : []);
@@ -262,6 +264,20 @@
     return list.filter(x => !x.ended_at || String(x.started_at) >= String(wo.started_at));
   }
   const woSession = wo => { const list = woSessionsFor(wo); return list.find(x => !x.ended_at) || list[list.length - 1]; };
+  // v3.8.2: every NEW workout object (empty workout, path, routine, mobility, repeat) starts clean, like startWorkout's own:
+  // sessions already finished today, and kept unfinished sessions, are "prior" and never show as ticked rows or add volume.
+  function markFreshWorkout(wo) {
+    const skip = keptSessionIds();
+    const prior = todaySessions().filter(x => x.ended_at || skip.has(x.id));
+    if (prior.length) { wo.fresh = true; wo.prior = prior.map(x => x.id); }
+    return wo;
+  }
+  // v3.8.2: the open session that belongs to the active workout (never a kept unfinished session saved beside it)
+  function openSessionForWorkout(woNow) {
+    const skip = keptSessionIds();
+    const list = woNow ? woSessionsFor(woNow) : todaySessions();
+    return list.find(x => !x.ended_at && !skip.has(x.id));
+  }
   // Bug 2: an unfinished workout left over from an earlier day (db.meta.workout kept, never finished). Before v3.7.1,
   // starting today's workout silently replaced it.
   function staleWorkout() {
@@ -981,21 +997,13 @@
   }
   // v3.7.0: count EVERY completed working set logged today (planned routine sets + manually added / Quick Log exercises)
   function setsDoneToday(day) {
-    // v3.8.1: restore added-exercise counting from v3.7.0 without bringing back the v3.7.1 Empty-workout / Quick log extras.
-    // Added exercises count once (not twice) while the plan workout is open, and still count after Finish and after a later empty workout.
-    const planDone = (day.exercises || []).reduce((a, e) => a + Math.min(+e.sets || 0, doneTodayFor(e)), 0);
-    const dayIds = new Set((day.exercises || []).map(e => (dbExFor(e) || {}).id).filter(Boolean));
-    const planTitle = todayPlan().title;
-    const wo = db.meta.workout, todayK = C.dayKey(nowDate());
-    const livePlan = !!(wo && wo.day === todayK && !wo.finished && !wo.showSummary && (editedPlanWorkout(wo) || !wo.custom));
-    const liveId = livePlan && todaySession() ? todaySession().id : null;
-    let extra = 0;
-    for (const s of todaySessions()) {
-      const planSess = (s.title && s.title === planTitle) || (!s.ended_at && liveId && s.id === liveId);
-      if (!planSess) continue;
-      extra += workingSets(sessionSets(s.id)).filter(x => !dayIds.has(x.exercise_id)).length;
-    }
-    return planDone + extra;
+    // v3.8.2: one answer everywhere: every completed working set logged today, in any of today's workouts
+    // (planned, edited plan with added exercises, empty workout, Quick Log). Earlier logic capped planned exercises at their
+    // target and skipped sets from empty workouts once a plan workout was finished, so the number changed between the
+    // workout, Finish and Home. Only sets actually saved by a ✓ tick exist in db.sets, so adding an exercise or a
+    // prefilled "last time" value never counts. Sessions of an earlier day (a resumed unfinished workout) are not today.
+    const k = C.dayKey(nowDate());
+    return db.sessions.filter(x => (x.day || C.dayKey(x.started_at)) === k).reduce((a, x) => a + workingSets(sessionSets(x.id)).length, 0);
   }
   function renderHero() {
     const day = homeDay(), box = $('#hero');
@@ -1016,6 +1024,10 @@
       return;
     }
     const total = (day.exercises || []).reduce((a, e) => a + (+e.sets || 0), 0);
+    // v3.8.2: the "sets today" ring always counts against today's planned total, so it reads the same
+    // while a workout with added exercises or an empty workout is open as it does after Finish.
+    const planTotal = (todayPlan().exercises || []).reduce((a, e) => a + (+e.sets || 0), 0);
+    const ringTotal = planTotal || total;
     const done = setsDoneToday(day);
     const mins = C.estimateMinutes(day, S().rest_secs);
     const thumbs = (day.exercises || []).slice(0, 3).map(e => `<span data-ph="${esc(e.name || '')}"><img src="${esc(e.image1)}" alt=""></span>`).join('');
@@ -1027,13 +1039,13 @@
     if (wo && !wo.showSummary) box.classList.add('live'); // v2.1.0: green Resume banner
     const tsets = ts ? sessionSets(ts.id) : [], qlOpen = !wo && tsets.length && !ts.ended_at && !allDone;
     // today's progress ring (the weekly goal ring sits in the week strip just above)
-    const ring = `<div class="hero-ring" role="img" aria-label="${done} of ${pluralize(total, 'set')} done today">${ringSVG(total ? done / total : 0, 84, 8)}<span><b>${done}/${total}</b><small>sets today</small></span></div>`;
+    const ring = `<div class="hero-ring" role="img" aria-label="${done} of ${pluralize(ringTotal, 'set')} done today">${ringSVG(ringTotal ? done / ringTotal : 0, 84, 8)}<span><b>${done}/${ringTotal}</b><small>sets today</small></span></div>`;
     box.innerHTML = `${ring}<div class="hero-kick"><span class="dot"></span>${esc(day.dayName)} · ${kick}</div>
       <h2 id="hero-title">${esc(day.title)}</h2>
       <div class="mchips">${muscleChipsFor(day, 3)}</div>
       <div class="hero-stats"><div><b>${day.exercises.length}</b><small>exercise${day.exercises.length === 1 ? '' : 's'}</small></div><div><b>${total}</b><small>set${total === 1 ? '' : 's'}</small></div><div><b>~${mins}</b><small>minute${mins === 1 ? '' : 's'}</small></div><div class="hero-thumbs" aria-hidden="true">${thumbs}</div></div>
-      ${done ? `<div class="hero-prog"><i style="width:${Math.round(done / total * 100)}%"></i></div>` : ''}
-      ${wo && !wo.showSummary ? `<div class="hero-live" id="hero-live">${icon('clock')}<span>Workout running · ${esc(fmtDuration(C.elapsedMs(wo.started_at)))} · ${done}/${total} sets</span></div>` : ''}
+      ${done ? `<div class="hero-prog"><i style="width:${Math.min(100, Math.round(done / ringTotal * 100))}%"></i></div>` : ''}
+      ${wo && !wo.showSummary ? `<div class="hero-live" id="hero-live">${icon('clock')}<span>Workout running · ${esc(fmtDuration(C.elapsedMs(wo.started_at)))} · ${done}/${ringTotal} sets</span></div>` : ''}
       <button type="button" class="hero-btn" id="start-workout">${btn}</button>
       ${!wo && !db.sets.length ? `<p class="hero-alt">No weights? Choose Bodyweight below.</p>` : ''}
       ${wo ? '' : `<div class="hero-acts"><button type="button" class="text-btn" id="empty-workout">${icon('plus')}Empty workout</button></div>`}`;
@@ -1255,7 +1267,7 @@
   const stepFor = f => (f === 'reps' ? 1 : U() === 'kg' ? 2.5 : 5);
   function logSet(exId, weight, reps, unit = U(), count = 1, kind, opts = {}) {
     const woNow = activeWorkout();
-    const openToday = (woNow && woNow.resumed ? woSessionsFor(woNow) : todaySessions()).find(x => !x.ended_at); // v3.7.1
+    const openToday = openSessionForWorkout(woNow); // v3.7.1 · v3.8.2: skips kept unfinished sessions and earlier finished workouts
     const sess = openToday ? openToday : (woNow && !woNow.showSummary && todaySessions().some(x => x.ended_at) ? ensureTodaySession({ forceNew: true }) : ensureTodaySession());
     if (sess.ended_at && !woNow) delete sess.ended_at;
     const made = [], timed = isTimedEx(exId); // v3.3.0 / v3.7.0: seconds held x sets (weight stays 0)
@@ -2079,6 +2091,7 @@
     const exercises = plan.map(p => ({ id: p.id, name: exById(p.id)?.name || 'Exercise', sets: p.sets, reps: p.reps, prefill: p.prefill }));
     db.meta.workout = { day: C.dayKey(today), dow: today.getDay(), started_at: cur ? cur.started_at : nowISO(), idx: 0, rows: {},
       custom: { title: 'Repeat · ' + fmtDate(sess.started_at, { weekday: 'short', month: 'short', day: 'numeric' }), from: sid, exercises } };
+    markFreshWorkout(db.meta.workout); // v3.8.2
     save(); buzz(15);
     goHome(); setTimeout(() => { rerender(); startWorkout(0); }, 60);
     toast(`Loaded ${exercises.length} exercise${exercises.length === 1 ? '' : 's'} from ${fmtDate(sess.started_at)}`);
@@ -3634,6 +3647,7 @@
     const today = nowDate();
     db.meta.workout = { day: C.dayKey(today), dow: today.getDay(), started_at: cur && !cur.showSummary ? cur.started_at : nowISO(), idx: 0, rows: {},
       custom: { title: r.name, routine: r.id, exercises: r.exercises.map(e => ({ id: e.id, name: rtName(e), sets: e.sets, reps: e.reps, superset: e.superset || null })) } };
+    markFreshWorkout(db.meta.workout); // v3.8.2
     save(); buzz(15);
     goHome();
     setTimeout(() => {
@@ -3854,6 +3868,12 @@
       const cur = db.meta.workout;
       if (cur && !cur.finished && !cur.showSummary && cur.day === C.dayKey(nowDate())) keepStaleWorkoutAsToday(cur);
       const wo = JSON.parse(JSON.stringify(k.wo)); wo.resumed = wo.day !== C.dayKey(nowDate()); wo.open = true; delete wo.finished;
+      // v3.8.2: a saved unfinished workout resumed on the same day only shows its own sets, never sets from the workout started beside it
+      if (!wo.resumed) {
+        const own = new Set(Array.isArray(k.session_ids) ? k.session_ids : []);
+        const prior = todaySessions().filter(x => !own.has(x.id)).map(x => x.id);
+        if (prior.length) { wo.fresh = true; wo.prior = prior; }
+      }
       db.meta.workout = wo; save();
       goHome(); setTimeout(() => { rerender(); startWorkout(); }, 60);
     };
@@ -3867,6 +3887,13 @@
     keepStaleWorkout(cur);
   }
   let staleAsked = false; // v3.7.1 bug 2: the unfinished-workout question was answered for this start
+  // v3.8.2: starting today's planned workout from Plan while an unfinished session exists asks first (same four choices)
+  function startPlannedFromPlan(atIdx) {
+    const cur = activeWorkout();
+    if (cur && !cur.showSummary && !liveAsked) { askLiveUnfinished(() => startPlannedFromPlan(atIdx)); return; }
+    liveAsked = false; // v3.8.2: the one-time "already asked" flag must not skip the dialog on a later start
+    startWorkout(atIdx);
+  }
   function startWorkout(atIdx) {
     let wo = activeWorkout();
     if (!wo && !staleAsked && staleWorkout()) { askStaleWorkout(() => startWorkout(atIdx)); return; }
@@ -4241,7 +4268,7 @@
   }
   function finishWorkoutMode() {
     const wo = activeWorkout(); if (!wo) return;
-    const open = (wo.resumed ? woSessionsFor(wo) : todaySessions()).find(x => !x.ended_at); // v3.7.1
+    const open = woSessionsFor(wo).find(x => !x.ended_at); // v3.7.1 · v3.8.2: finish this workout's own open session, never a kept unfinished session saved beside it
     const s = open || (wo.fresh || wo.resumed || (wo.custom && wo.custom.empty) ? null : todaySession()); // v3.7.1: never re-finish an earlier finished workout
     if (!s || !workingSets(sessionSets(s.id)).length) { // v3.7.0: never overwrite an already-finished session with an empty workout
       askConfirm('End empty workout?', 'No working sets are ticked yet, so nothing will be saved. Discard this empty workout? Earlier finished workouts stay safe.', 'End workout', true).then(ok => {
@@ -4415,7 +4442,7 @@
   }
   function dashAction(k) {
     buzz(6);
-    if (k === 'start') { startWorkout(); return; }
+    if (k === 'start') { startPlannedFromPlan(); return; } // v3.8.2: ask first if an unfinished session exists
     if (k === 'progress') { goTab('history'); return; }
     if (k === 'bw') { openBodyWeightSheet(); return; }
     if (k === 'routine') { goTab('plan'); setTimeout(() => { const b = $('#rt-new'); if (b) b.click(); }, 80); return; }
@@ -4871,6 +4898,7 @@
     if (cur && !cur.showSummary) { startWorkout(); return; }
     const today = nowDate();
     db.meta.workout = { day: C.dayKey(today), dow: today.getDay(), started_at: nowISO(), idx: 0, rows: {}, custom: { title: 'Workout', empty: true, exercises: [] }, newSession: true };
+    markFreshWorkout(db.meta.workout); // v3.8.2: an empty workout never inherits sets from a workout finished earlier today
     save(); buzz(15); startWorkout();
   }
   // a set that beats every earlier working set of the exercise on est. 1RM or on weight (needs an earlier workout)
@@ -5328,6 +5356,7 @@
     exercises.forEach(ex => ensureExercise(ex));
     const t = nowDate();
     db.meta.workout = { day: C.dayKey(t), dow: t.getDay(), started_at: nowISO(), idx: 0, rows: {}, custom: { title: r.name, empty: true, exercises, path: r.id } };
+    markFreshWorkout(db.meta.workout); // v3.8.2
     save(); buzz(15); startWorkout();
   }
   function browsePathEquipment(equip) {
@@ -5409,6 +5438,7 @@
     exercises.forEach(ex => ensureExercise(ex));
     const t = nowDate();
     db.meta.workout = { day: C.dayKey(t), dow: t.getDay(), started_at: nowISO(), idx: 0, rows: {}, custom: { title: r.name, empty: true, exercises, mobility: r.id } };
+    markFreshWorkout(db.meta.workout); // v3.8.2
     save(); buzz(15); startWorkout();
   }
 
@@ -5505,6 +5535,7 @@
     exercises.forEach(ex => ensureExercise(ex));
     const t = nowDate();
     db.meta.workout = { day: C.dayKey(t), dow: t.getDay(), started_at: nowISO(), idx: 0, rows: {}, custom: { title: r.plan.title, empty: true, exercises, mobility: 'ai-pain' } };
+    markFreshWorkout(db.meta.workout); // v3.8.2
     save(); buzz(15); startWorkout();
   }
   // ---- Feature 2: Diet chart ----
@@ -5717,7 +5748,7 @@
         const f = e.target.closest('[data-form]'); if (f) { openViewer(f.dataset.form, findInDay(dow, f.dataset.form)); return; }
         const rs = e.target.closest('[data-reset]');
         if (rs) { const pd = String(planDays()); if (db.planCustom[pd]) { delete db.planCustom[pd][String(dow)]; save(); } el.querySelector('#day-body').innerHTML = body(); renderPlan(); toast('Day reset'); return; }
-        if (e.target.closest('#day-start')) { closeSheet(); startWorkout(); }
+        if (e.target.closest('#day-start')) { closeSheet(); startPlannedFromPlan(); }
       });
     });
   }
@@ -5944,7 +5975,7 @@
       else if (k === 'progress') goTab('history');
       else if (k === 'done') goTab('plan'); // v3.7.1
       else if (k === 'start' && homeDay().rest) startEmptyWorkout(); // v3.3.3: rest days have no Start button
-      else startWorkout();
+      else startPlannedFromPlan(); // v3.8.2: ask first if an unfinished session exists
     });
     $('#today-plan').addEventListener('click', e => {
       if (e.target.closest('[data-watch]')) return;
@@ -5954,7 +5985,7 @@
       const card = e.target.closest('.ex-card[data-ex]');
       if (card) {
         if (card.dataset.kind === 'wu') { openViewer(card.dataset.ex); return; }
-        startWorkout(+card.dataset.idx);
+        startPlannedFromPlan(+card.dataset.idx); // v3.8.2: ask first if an unfinished session exists
       }
     });
     $('#today-plan').addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('[data-zoom],.ex-card')) { e.preventDefault(); e.target.click(); } });
@@ -6065,7 +6096,7 @@
     if (act === 'start') {
       const day = homeDay();
       if (day.rest || !(day.exercises || []).length) { toast('Rest day today. Log any set with Quick log.'); openQuickLog(); return; }
-      startWorkout();
+      startPlannedFromPlan(); // v3.8.2: ask first if an unfinished session exists
     } else if (act === 'plan') goTab('plan');
     else if (act === 'backup') {
       goTab('settings');
