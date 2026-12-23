@@ -23,7 +23,7 @@
 (() => {
   'use strict';
   const C = window.Core;
-  const VERSION = '3.7.1'; // keep in sync with index.html ?v= and sw.js VERSION
+  const VERSION = '3.8.0'; // keep in sync with index.html ?v= and sw.js VERSION
   const KEY = 'liftlog.v1';
   const $ = s => document.querySelector(s);
   const $$ = s => [...document.querySelectorAll(s)];
@@ -516,6 +516,7 @@
     else if (v === 'mobility') renderMobility(a);
     else if (v === 'path') renderPath(a);
     else if (v === 'diet') renderDiet(); // v3.5.0
+    else if (v === 'supp') renderSupp(); // v3.8.0
     else if (v === 'settings') renderSettings();
     else renderLog();
     $$('.view').forEach(el => el.classList.toggle('active', el.id === VIEW_IDS[v]));
@@ -5627,6 +5628,7 @@
     renderLibChips();
     renderLibrary($('#lib-search').value);
     renderDietPlanCard(); // v3.5.0
+    renderSuppEntry(); // v3.8.0
   }
   function openDaySheet(dow) {
     const day = dayPlan(dow);
@@ -6126,4 +6128,197 @@
     window.__llBootError = (err && (err.stack || err.message)) || String(err);
     if (window.__llBootFail) window.__llBootFail(window.__llBootError);
   }).finally(() => { window.__llBooting = false; });
+  // ================= v3.8.0: Smart Supplement Guide =================
+  // One new screen (#supp), opened from a "Supplement Guide" card on Plan under the week (next to the Diet chart card).
+  // Reads body weight + unit from FitSet (read-only). Its own choices are saved ONLY in localStorage fitset_supp_prefs.
+  // Never writes liftlog.v1, liftlog.snaps or IndexedDB.
+  const SUPP_KEY = 'fitset_supp_prefs';
+  const SUPP_GOALS = [['muscle', 'Build Muscle & Size'], ['fatloss', 'Fat Loss'], ['cutting', 'Cutting'], ['strength', 'Strength & Power'], ['endurance', 'Endurance & Stamina'], ['general', 'General Fitness & Recovery']];
+  const SUPP_DIETS = [['standard', 'Standard'], ['vegetarian', 'Vegetarian'], ['plant', 'Plant-Based']];
+  const SUPP_LB_KG = 0.45359237; // exact; C.convert rounds to 0.5, which would skew dose math
+  let suppUI = null; // { w: string in current unit, custom: bool, goal, diet }
+
+  function suppLoadPrefs() {
+    let p = null; try { p = JSON.parse(localStorage.getItem(SUPP_KEY) || 'null'); } catch (e) { p = null; }
+    if (!p || typeof p !== 'object') return null;
+    return {
+      goal: SUPP_GOALS.some(g => g[0] === p.goal) ? p.goal : null,
+      diet: SUPP_DIETS.some(d => d[0] === p.diet) ? p.diet : null,
+      kg: +p.weight_kg > 0 && +p.weight_kg < 500 ? +p.weight_kg : null,
+      custom: p.custom_weight === true,
+    };
+  }
+  function suppSavePrefs() {
+    if (!suppUI) return;
+    const kg = suppKgOf(suppUI.w, U());
+    const p = { v: 1, goal: suppUI.goal, diet: suppUI.diet, custom_weight: !!suppUI.custom && kg > 0, weight_kg: suppUI.custom && kg > 0 ? Math.round(kg * 1000) / 1000 : null, updated_at: new Date().toISOString() };
+    try { localStorage.setItem(SUPP_KEY, JSON.stringify(p)); } catch (e) { /* storage full or blocked: guide still works */ }
+  }
+  function suppKgOf(val, unit) { const n = parseFloat(String(val).replace(',', '.')); if (!(n > 0)) return 0; return unit === 'lb' ? n * SUPP_LB_KG : n; }
+  function suppFitSetKg() { // latest logged body weight, else the starting-weight helper's figure (same sources as the Diet chart)
+    const last = (db.bodyweight || []).slice().sort((a, b) => String(b.date).localeCompare(String(a.date)))[0];
+    if (last && +last.weight > 0) return { kg: suppKgOf(last.weight, last.unit || 'lb'), src: +last.weight, unit: last.unit || 'lb' };
+    const h = S().start_help;
+    if (h && +h.bw > 0) return { kg: suppKgOf(h.bw, h.u || 'lb'), src: +h.bw, unit: h.u || 'lb' };
+    return null;
+  }
+  function suppFmtW(n) { const r = Math.round(n * 10) / 10; return String(r); }
+  function suppPrefillWeight() {
+    const f = suppFitSetKg(); if (!f) return '';
+    if (f.unit === U()) return suppFmtW(+f.src);
+    return suppFmtW(U() === 'lb' ? f.kg / SUPP_LB_KG : f.kg);
+  }
+  function suppInit() {
+    const p = suppLoadPrefs();
+    let w = '', custom = false;
+    if (p && p.custom && p.kg) { w = suppFmtW(U() === 'lb' ? p.kg / SUPP_LB_KG : p.kg); custom = true; }
+    else w = suppPrefillWeight();
+    suppUI = { w, custom, goal: (p && p.goal) || 'muscle', diet: (p && p.diet) || 'standard' };
+  }
+  const suppR = n => Math.round(n);
+  const suppR5 = n => Math.round(n / 5) * 5;
+
+  function suppPlan(kg, goal, diet) {
+    const veg = diet === 'vegetarian' || diet === 'plant';
+    const deficit = goal === 'fatloss' || goal === 'cutting';
+    const gName = (SUPP_GOALS.find(g => g[0] === goal) || SUPP_GOALS[0])[1];
+    const pLo = suppR(1.6 * kg), pHi = suppR(2.2 * kg);
+    const cLo = suppR5(3 * kg), cHi = suppR5(6 * kg), cLow = suppR5(1.5 * kg);
+    const load = Math.round(0.3 * kg * 10) / 10;
+    const cards = [];
+    // Protein
+    const protName = diet === 'plant' ? 'Protein (Plant: soy / pea)' : diet === 'vegetarian' ? 'Protein (Whey / Casein, or soy / pea)' : 'Protein (Whey / Casein)';
+    cards.push({ id: 'protein', name: protName, pri: goal === 'endurance' || goal === 'general' ? 'Helpful' : 'Essential',
+      why: goal === 'muscle' ? 'Muscle grows when you recover with enough protein every day. Hitting your daily total matters more than any other supplement.'
+        : deficit ? 'In a calorie deficit, enough protein helps you keep muscle while losing fat and keeps you fuller.'
+        : goal === 'strength' ? 'Strength gains come from training plus recovery; daily protein gives your muscles what they need to repair.'
+        : goal === 'endurance' ? 'Endurance training breaks down muscle too; enough daily protein helps you recover between sessions.'
+        : 'Protein supports muscle repair, recovery and feeling full after training.',
+      dose: `<b>${pLo}–${pHi} g protein per day</b> in total from food + shakes (1.6–2.2 g per kg × ${suppFmtW(kg)} kg). A convenient shake is <b>20–40 g</b>.`,
+      timing: 'Spread protein across the day (about every 3–4 hours). A shake after training, or any time you are short on food protein.' + (diet === 'plant' ? '' : ' Casein is optional before bed.'),
+      how: diet === 'plant' ? 'Mix 1 scoop of soy or pea protein (or a soy + pea blend) with water or a plant milk. Plant proteins digest well; a slightly bigger scoop helps match the amino acids in whey.'
+        : diet === 'vegetarian' ? 'Mix 1 scoop of whey (or soy / pea protein) with water or milk. Vegetarians can use dairy protein; soy and pea are good alternatives.'
+        : 'Mix 1 scoop of whey with water or milk after training. Casein (slow digesting) is an optional choice before bed.' });
+    // Creatine
+    let crPri = goal === 'muscle' || goal === 'strength' ? 'Essential' : goal === 'endurance' ? 'Optional' : 'Helpful';
+    if (veg && crPri !== 'Essential') crPri = 'Helpful';
+    cards.push({ id: 'creatine', name: 'Creatine Monohydrate', pri: crPri,
+      why: 'The most researched sports supplement: helps strength, power and muscle size over time.' + (veg ? ' Vegetarians and plant-based eaters usually have lower creatine stores from food, so they often notice extra benefit.' : ''),
+      dose: `<b>3–5 g per day</b> for maintenance.${kg >= 90 ? ' Larger athletes can use the top of the range (5 g).' : ''} Optional loading: about <b>${suppFmtW(load)} g per day</b> (0.3 g/kg) split into 4 servings for 5–7 days. Loading is optional and only gets you to full stores faster; it can cause temporary water weight.`,
+      timing: 'Every day, at any consistent time, training days and rest days.',
+      how: 'Mix in water or take with a meal. Plain creatine monohydrate is all you need; no special form is required.' });
+    // Caffeine
+    cards.push({ id: 'caffeine', name: 'Caffeine / Pre-Workout', pri: goal === 'general' ? 'Optional' : 'Helpful',
+      why: 'Can improve focus, alertness and training performance, especially for hard or tiring sessions. It is optional, not required.',
+      dose: `Start at about <b>${cLo} mg</b> (3 mg per kg × ${suppFmtW(kg)} kg). Up to about <b>${cHi} mg</b> (6 mg/kg) only for experienced users. If you are sensitive, start lower, around ${cLow} mg. Count coffee, tea and energy drinks too.`,
+      timing: '45–60 minutes before training.',
+      how: 'Coffee or a pre-workout with a clear caffeine amount on the label. Avoid late-evening use because it can hurt your sleep, and do not stack several caffeine products.' });
+    // Electrolytes
+    cards.push({ id: 'electrolytes', name: 'Electrolytes & Hydration', pri: deficit || goal === 'endurance' ? 'Essential' : 'Helpful',
+      why: deficit ? 'While cutting or losing fat, lower food and carb intake (and extra cardio or sweat) means you lose more sodium and fluids. Replacing them helps energy and reduces cramps and headaches.'
+        : goal === 'endurance' ? 'Long or sweaty sessions lose sodium and fluid in sweat; replacing them helps you keep going and recover.'
+        : 'Sweat loses sodium and fluid. Electrolytes help most in heavy sweat sessions, hot gyms or long workouts.',
+      dose: 'About <b>2.5–3.5 L of fluid per day</b>, more on training days, plus sodium from food. For sessions over about 60–90 minutes or heavy sweating, an electrolyte drink with about <b>300–600 mg sodium per hour</b>.',
+      timing: 'Through the day; during and after long or sweaty sessions.',
+      how: 'Water plus normal salted meals covers most days. Use an electrolyte powder or drink for long, hot or heavy-sweat sessions.' });
+    // Beta-alanine
+    cards.push({ id: 'beta', name: 'Beta-Alanine', pri: goal === 'endurance' ? 'Essential' : goal === 'muscle' || deficit ? 'Helpful' : 'Optional',
+      why: 'Helps with high-rep sets and efforts lasting about 1–4 minutes by buffering muscle acidity, so it suits endurance and higher-rep training.',
+      dose: '<b>3.2–6 g per day</b> (about 3–6 g), taken daily for at least 2–4 weeks to build up.',
+      timing: 'Any time daily; split into smaller doses if needed. Timing around training is not important.',
+      how: 'Split into 0.8–1.6 g servings through the day to reduce the harmless skin tingling (paresthesia) some people feel.' });
+    // Optional recovery tier
+    const o3 = diet === 'plant' ? 'Omega-3 (Algae Oil)' : 'Omega-3 / Fish Oil';
+    cards.push({ id: 'omega3', name: o3, pri: 'Optional', why: 'Supports general health, heart health and recovery. Useful if you rarely eat fatty fish' + (veg ? ', which is common for vegetarian and plant-based diets' : '') + '.',
+      dose: 'About <b>1–2 g combined EPA + DHA per day</b> if you eat little fatty fish.', timing: 'With a meal, any time of day.', how: diet === 'plant' ? 'Algae oil gives EPA and DHA without fish.' : diet === 'vegetarian' ? 'Fish oil, or algae oil if you avoid fish.' : 'Fish oil capsules or liquid with a meal.' });
+    cards.push({ id: 'vitd', name: 'Vitamin D', pri: 'Optional', why: 'Supports bone, muscle and immune health. Many people are low, especially with little sun exposure or in winter.',
+      dose: 'Commonly <b>1,000–2,000 IU (25–50 mcg) per day</b>, or as your doctor advises after a blood test.', timing: 'With a meal that contains some fat.', how: 'Vitamin D3 drops, capsules or a multivitamin that includes it.' });
+    cards.push({ id: 'magnesium', name: 'Magnesium', pri: 'Optional', why: 'Supports muscle function, sleep and recovery. Helpful if your diet is low in nuts, seeds, beans and whole grains.',
+      dose: 'About <b>200–350 mg per day</b> from supplements if needed.', timing: 'Evening or before bed.', how: 'Magnesium glycinate or citrate is usually gentle on the stomach.' });
+    // Multivitamin / B12
+    cards.push({ id: 'multi', name: veg ? 'Multivitamin / B12' : 'Multivitamin', pri: veg || deficit ? 'Helpful' : 'Optional',
+      why: veg ? (diet === 'plant' ? 'Plant-based diets can be low in vitamin B12, and sometimes iron, zinc, iodine and calcium. B12 is essential for plant-based eaters.' : 'Vegetarian diets can be low in vitamin B12 and sometimes iron or zinc. A multivitamin or B12 helps fill gaps.')
+        : deficit ? 'In a heavy calorie deficit you eat less food, so it is easier to miss vitamins and minerals. A multivitamin is a simple safety net.'
+        : 'A simple safety net if your diet is not varied. Not needed if you eat a balanced diet.',
+      dose: veg ? 'One multivitamin a day as labelled, and/or <b>vitamin B12</b> (for example 25–100 mcg daily, or a higher weekly dose as labelled).' : 'One multivitamin a day, as labelled.',
+      timing: 'Morning, with breakfast.', how: 'Take with food and water.' });
+    return { cards, gName, pLo, pHi, cLo, load };
+  }
+
+  function suppTimeline(kg, goal, diet) {
+    const veg = diet === 'vegetarian' || diet === 'plant';
+    const cLo = suppR5(3 * kg);
+    return [
+      ['Morning', 'clock', ['Creatine 3–5 g with breakfast', 'Multivitamin' + (veg ? ' / B12' : '') + ' with food', 'Omega-3' + (diet === 'plant' ? ' (algae)' : '') + ' and Vitamin D with a meal', 'Water + a protein-rich breakfast']],
+      ['Pre-Workout (45–60m)', 'zap', [`Caffeine, starting around ${cLo} mg (optional)`, 'Beta-alanine (or any time of day)', 'Water; electrolytes if it will be a long or sweaty session']],
+      ['Post-Workout', 'trophy', ['Protein shake 20–40 g (or a protein-rich meal)', 'Creatine 3–5 g if not taken yet', 'Rehydrate; electrolytes after heavy sweating']],
+      ['Before Bed', 'bed', [(diet === 'plant' ? 'Optional slow plant protein (soy / pea) or a protein snack' : 'Optional casein shake') + ' if you are short on daily protein', 'Magnesium (optional)', 'No caffeine this late']],
+    ];
+  }
+
+  function renderSuppEntry() {
+    const anchor = $('#diet-plan-card'); if (!anchor) return;
+    let b = $('#supp-entry');
+    if (!b) {
+      b = document.createElement('button'); b.type = 'button'; b.id = 'supp-entry'; b.className = 'mob-entry supp-entry';
+      b.setAttribute('aria-label', 'Supplement Guide: doses for your body weight and goal');
+      b.innerHTML = `<span class="mob-entry-ic" aria-hidden="true">${icon('sparkle')}</span><span class="mob-entry-t"><b>Supplement Guide</b><small>Doses for your weight, goal and diet</small></span><span class="mob-entry-chev" aria-hidden="true">${icon('right')}</span>`;
+      b.addEventListener('click', () => { buzz(6); go('supp'); });
+      anchor.insertAdjacentElement('afterend', b);
+    }
+  }
+  function ensureSuppView() {
+    let v = $('#view-supp'); if (v) return v;
+    v = document.createElement('section'); v.id = 'view-supp'; v.className = 'view'; v.setAttribute('aria-label', 'Supplement Guide');
+    v.innerHTML = '<header class="subbar"><button class="icon-btn" data-back type="button" aria-label="Back"><i data-icon="back"></i></button><h2>Supplement Guide</h2><button class="icon-btn" data-home type="button" aria-label="Home"><i data-icon="home"></i></button></header><div id="supp-body" class="mob-body supp-body"></div>';
+    const plan = $('#view-plan'); plan.parentNode.insertBefore(v, plan.nextSibling);
+    paintIcons(v);
+    return v;
+  }
+  function suppBadge(p) { return `<span class="supp-badge p-${p.toLowerCase()}">${esc(p)}</span>`; }
+  function renderSuppResults() {
+    const out = $('#supp-results'); if (!out || !suppUI) return;
+    const u = U(), kg = suppKgOf(suppUI.w, u);
+    if (!(kg > 0)) { out.innerHTML = '<div class="card supp-empty"><b>Enter your body weight</b><p>Add your body weight above to see doses worked out for you.</p></div>'; return; }
+    if (kg < 25 || kg > 300) { out.innerHTML = '<div class="card supp-empty"><b>Check your body weight</b><p>That weight looks unusual. Enter a body weight between about 55 and 660 lb (25–300 kg).</p></div>'; return; }
+    const plan = suppPlan(kg, suppUI.goal, suppUI.diet);
+    const wShown = `${esc(suppUI.w)} ${u}`;
+    const kgShown = u === 'lb' ? ` (about ${suppFmtW(kg)} kg)` : '';
+    out.innerHTML = `<p class="supp-for" id="supp-for">For <b>${wShown}</b>${kgShown} · ${esc(plan.gName)} · ${esc((SUPP_DIETS.find(d => d[0] === suppUI.diet) || SUPP_DIETS[0])[1])}</p>
+      <div class="supp-cards" id="supp-cards">${plan.cards.map(c => `<article class="card supp-card" data-supp="${c.id}"><div class="supp-card-h"><h3>${esc(c.name)}</h3>${suppBadge(c.pri)}</div>
+        <dl class="supp-dl"><dt>Why take it</dt><dd>${esc(c.why)}</dd><dt>Exact Daily Dose for your weight</dt><dd class="supp-dose">${c.dose}</dd><dt>Best Timing</dt><dd>${esc(c.timing)}</dd><dt>How to take it</dt><dd>${esc(c.how)}</dd></dl></article>`).join('')}</div>
+      <section class="card supp-timeline" id="supp-timeline" aria-label="Daily Timing Timeline"><h3>Daily Timing Timeline</h3>
+        <ol>${suppTimeline(kg, suppUI.goal, suppUI.diet).map(([t, ic, items], i, arr) => `<li><span class="st-dot" aria-hidden="true">${icon(ic)}</span><div><b>${esc(t)}</b><ul>${items.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>${i < arr.length - 1 ? '<span class="st-arrow" aria-hidden="true">↓</span>' : ''}</li>`).join('')}</ol></section>
+      <section class="card supp-skip" id="supp-skip"><h3>What you DON’T need to waste money on</h3><ul>
+        <li><b>Proprietary blends</b>: labels that hide how much of each ingredient is inside, so you can’t tell the dose.</li>
+        <li><b>Fat-burner pills</b>: little proven effect; a calorie deficit, protein and daily steps do the work.</li>
+        <li><b>BCAAs</b> if you already hit your daily protein (${plan.pLo}–${plan.pHi} g): complete protein already contains them.</li></ul></section>
+      <p class="supp-safety" id="supp-safety" role="note"><b>Safety note:</b> For general educational guidance only — not medical or nutrition advice. Always check with a doctor or qualified professional before starting any supplement, especially if you have kidney, heart, blood pressure, or other health conditions.</p>`;
+  }
+  function renderSupp() {
+    ensureSuppView();
+    if (!suppUI) suppInit();
+    else if (!suppUI.custom) suppUI.w = suppPrefillWeight(); // follow FitSet body weight / unit unless edited here
+    const u = U(), body = $('#supp-body');
+    const fit = suppFitSetKg();
+    body.innerHTML = `<div class="card supp-inputs" id="supp-inputs">
+        <label class="supp-lab" for="supp-weight">Body weight</label>
+        <div class="supp-w-row"><input id="supp-weight" type="number" inputmode="decimal" step="any" min="0" value="${esc(suppUI.w)}" placeholder="Weight" aria-label="Body weight in ${u}"><span class="supp-unit" id="supp-unit">${u}</span><button type="button" class="secondary supp-reset${suppUI.custom && fit ? '' : ' hidden'}" id="supp-reset">Use FitSet weight</button></div>
+        <small class="supp-hint" id="supp-hint">${suppUI.custom ? 'Edited here. Your FitSet body weight is not changed.' : fit ? 'From your FitSet body weight. You can change it here.' : 'No body weight logged in FitSet yet. Enter it here.'}</small>
+        <label class="supp-lab" for="supp-goal">Primary Goal</label>
+        <select id="supp-goal" class="supp-select">${SUPP_GOALS.map(([k, n]) => `<option value="${k}"${k === suppUI.goal ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select>
+        <span class="supp-lab" id="supp-diet-lab">Diet preference</span>
+        <div class="seg supp-diet" id="supp-diet" role="radiogroup" aria-labelledby="supp-diet-lab">${SUPP_DIETS.map(([k, n]) => `<button type="button" role="radio" data-d="${k}" aria-checked="${k === suppUI.diet}" class="${k === suppUI.diet ? 'on' : ''}">${esc(n)}</button>`).join('')}</div>
+      </div>
+      <div id="supp-results" aria-live="polite"></div>`;
+    const wi = $('#supp-weight');
+    wi.addEventListener('input', () => { suppUI.w = wi.value; suppUI.custom = true; suppSavePrefs(); renderSuppResults(); const rb = $('#supp-reset'); if (rb) rb.classList.toggle('hidden', !suppFitSetKg()); const h = $('#supp-hint'); if (h) h.textContent = 'Edited here. Your FitSet body weight is not changed.'; });
+    $('#supp-goal').addEventListener('change', e => { suppUI.goal = e.target.value; suppSavePrefs(); renderSuppResults(); });
+    $('#supp-diet').addEventListener('click', e => { const b = e.target.closest('button[data-d]'); if (!b) return; buzz(6); suppUI.diet = b.dataset.d; $$('#supp-diet button').forEach(x => { const on = x === b; x.classList.toggle('on', on); x.setAttribute('aria-checked', String(on)); }); suppSavePrefs(); renderSuppResults(); });
+    const rb = $('#supp-reset'); if (rb) rb.addEventListener('click', () => { suppUI.custom = false; suppUI.w = suppPrefillWeight(); suppSavePrefs(); renderSupp(); });
+    renderSuppResults();
+  }
+  // Register the view without touching the existing view tables' source lines.
+  VIEW_IDS.supp = 'view-supp'; TAB_OF.supp = 'plan';
+  // ================= end v3.8.0 =================
 })();

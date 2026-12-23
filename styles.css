@@ -2278,3 +2278,46 @@ html.resting .rest-bar .rest-open{gap:4px}}
 .sess-saved .saved-resume{flex:0 0 auto;min-height:48px;min-width:96px;display:inline-flex;align-items:center;justify-content:center;gap:6px}
 .stale-wo .lv-btns button{min-height:52px}
 .stale-wo #sw-cancel{min-height:48px}
+
+/* ===================== v3.8.0: Smart Supplement Guide ===================== */
+.supp-entry{margin:4px 0 12px}
+.diet-plan-card:not(:empty) + .supp-entry{margin-top:0}
+.supp-body{padding:8px 0 32px}
+.supp-inputs{display:flex;flex-direction:column;gap:8px;padding:16px}
+.supp-lab{font-weight:750;font-size:14px;margin-top:6px;color:var(--text)}
+.supp-w-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.supp-w-row input{flex:1 1 110px;min-width:0;min-height:48px;padding:0 14px;border-radius:12px;border:1px solid var(--line);background:var(--card2,var(--card));color:var(--text);font-size:18px;font-weight:700}
+.supp-unit{flex:0 0 auto;min-width:36px;font-weight:750;color:var(--mute)}
+.supp-reset{flex:0 0 auto;min-height:48px;padding:0 14px}
+.supp-hint{color:var(--mute);font-size:13px}
+.supp-select{width:100%;min-height:48px;padding:0 12px;border-radius:12px;border:1px solid var(--line);background:var(--card2,var(--card));color:var(--text);font-size:16px;font-weight:650}
+.supp-diet{margin:0}
+.supp-diet button{min-height:48px;font-size:13.5px;padding:0 4px}
+.supp-for{margin:14px 2px 8px;color:var(--mute);font-size:14px}
+.supp-for b{color:var(--text)}
+.supp-cards{display:flex;flex-direction:column;gap:12px}
+.supp-card{padding:16px;margin:0}
+.supp-card-h{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;margin-bottom:8px}
+.supp-card-h h3{margin:0;font-size:17px;line-height:1.25;min-width:0}
+.supp-badge{flex:0 0 auto;font-size:11.5px;font-weight:800;letter-spacing:.03em;text-transform:uppercase;padding:5px 9px;border-radius:999px;border:1px solid var(--line);white-space:nowrap}
+.supp-badge.p-essential{background:var(--grad);color:var(--on-accent);border-color:transparent}
+.supp-badge.p-helpful{background:color-mix(in srgb,var(--accent) 16%,var(--card));color:var(--accent-t)}
+.supp-badge.p-optional{background:var(--card2,var(--card));color:var(--mute)}
+.supp-dl{margin:0;display:grid;gap:2px}
+.supp-dl dt{font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:.04em;color:var(--accent-t);margin-top:8px}
+.supp-dl dd{margin:0;font-size:14.5px;line-height:1.45;color:var(--text)}
+.supp-timeline,.supp-skip{padding:16px;margin:14px 0 0}
+.supp-timeline h3,.supp-skip h3{margin:0 0 10px;font-size:17px}
+.supp-timeline ol{list-style:none;margin:0;padding:0}
+.supp-timeline ol > li{position:relative;display:flex;gap:12px;padding:0 0 18px}
+.supp-timeline ol > li:last-child{padding-bottom:0}
+.supp-timeline ol > li:not(:last-child)::before{content:'';position:absolute;left:19px;top:40px;bottom:0;width:2px;background:var(--line)}
+.st-dot{flex:0 0 auto;width:40px;height:40px;border-radius:50%;display:grid;place-items:center;background:color-mix(in srgb,var(--accent) 14%,var(--card2,var(--card)));color:var(--accent-t)}
+.st-dot svg{width:20px;height:20px}
+.supp-timeline b{display:block;margin:2px 0 4px}
+.supp-timeline ul,.supp-skip ul{margin:0;padding-left:18px;font-size:14.5px;line-height:1.45}
+.supp-timeline ul li,.supp-skip ul li{margin:2px 0}
+.supp-safety{margin:14px 0 0;padding:14px 16px;border-radius:14px;border:1px solid color-mix(in srgb,#f59e0b 55%,var(--line));background:color-mix(in srgb,#f59e0b 10%,var(--card));font-size:14px;line-height:1.5;color:var(--text)}
+.supp-empty{padding:16px}
+.supp-empty p{margin:6px 0 0;color:var(--mute)}
+#view-supp .subbar .icon-btn{width:48px;height:48px}
