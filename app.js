@@ -5923,6 +5923,7 @@
 
   // ---------------- wiring ----------------
   function bindUi() {
+    $('#supp-home-link') && ($('#supp-home-link').onclick = () => { buzz(6); go('supp'); }); // v3.8.1: small Home shortcut; Plan card stays
     $('#hero').addEventListener('click', e => {
       if (e.target.closest('#home-mobility')) { buzz(6); openMobility(); return; }
       if (e.target.closest('#start-workout')) { const day = homeDay(); const allDone = day.exercises && day.exercises.every(x => doneTodayFor(x) >= (+x.sets || 0)); if (allDone && !activeWorkout()) { const d = summaryData(); if (d) openSheet('Today’s workout', summaryHTML(d)); return; } startWorkout(); return; }

@@ -2282,6 +2282,9 @@ html.resting .rest-bar .rest-open{gap:4px}}
 /* ===================== v3.8.0: Smart Supplement Guide ===================== */
 .supp-entry{margin:4px 0 12px}
 .diet-plan-card:not(:empty) + .supp-entry{margin-top:0}
+.supp-home-link{display:flex;align-items:center;justify-content:center;width:100%;min-height:48px;margin:0 0 4px;padding:0 12px;border:0;background:transparent;color:var(--accent-t);font-family:inherit;font-weight:750;font-size:15px;line-height:1.2;text-decoration:underline;text-underline-offset:3px}
+.supp-home-link:active{opacity:.8}
+.launch.home-rest > #supp-home-link{order:0}
 .supp-body{padding:8px 0 32px}
 .supp-inputs{display:flex;flex-direction:column;gap:8px;padding:16px}
 .supp-lab{font-weight:750;font-size:14px;margin-top:6px;color:var(--text)}
