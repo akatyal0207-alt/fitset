@@ -8,7 +8,7 @@
    Big viewer pictures go in a cache-first runtime cache the first time you open them (6 MB total, so not precached).
    Code stays network-first so self-repair still works, but with a 4 s cap: on a dead or very slow connection the
    cached copy answers instead of a long white screen, and offline boot is instant. */
-const CACHE_NAME = 'fitset-v3.8.0'; // v3.8.0: bump on every release
+const CACHE_NAME = 'fitset-v3.8.1'; // v3.8.1: bump on every release
 const VERSION = CACHE_NAME;
 const IMG_CACHE = 'liftlog-img-v1'; // runtime cache for big viewer pictures (survives releases; names never change)
 const NET_TIMEOUT = 4000;

@@ -23,7 +23,7 @@
 (() => {
   'use strict';
   const C = window.Core;
-  const VERSION = '3.8.0'; // keep in sync with index.html ?v= and sw.js VERSION
+  const VERSION = '3.8.1'; // keep in sync with index.html ?v= and sw.js VERSION
   const KEY = 'liftlog.v1';
   const $ = s => document.querySelector(s);
   const $$ = s => [...document.querySelectorAll(s)];
@@ -216,10 +216,19 @@
   const sessionSets = sid => db.sets.filter(s => s.session_id === sid).sort((a, b) => a.logged_at.localeCompare(b.logged_at));
   const sessionsSorted = () => [...db.sessions].sort((a, b) => b.started_at.localeCompare(a.started_at));
   const todaySessions = () => { const k = C.dayKey(nowDate()); return db.sessions.filter(s => (s.day || C.dayKey(s.started_at)) === k); };
+  const keptSessionIds = () => {
+    const ids = new Set();
+    for (const k of (Array.isArray(db.meta.unfinished_kept) ? db.meta.unfinished_kept : [])) {
+      if (k && Array.isArray(k.session_ids)) k.session_ids.forEach(id => ids.add(id));
+      else if (k && k.wo) staleWorkoutSessions(k.wo).forEach(s => ids.add(s.id));
+    }
+    return ids;
+  };
   const todaySession = () => {
     const list = todaySessions();
     if (!list.length) return undefined;
-    return list.find(s => !s.ended_at) || list[list.length - 1];
+    const skip = keptSessionIds();
+    return list.find(s => !s.ended_at && !skip.has(s.id)) || list.filter(s => !skip.has(s.id)).slice(-1)[0] || list[list.length - 1];
   };
   const sessionDate = s => new Date(s.started_at);
   function ensureTodaySession(opts) {
@@ -231,7 +240,8 @@
       if (!s) { s = { id: uid(), day: aw.day, started_at: nowISO() }; db.sessions.push(s); }
       return s;
     }
-    let s = forceNew ? null : todaySessions().find(x => !x.ended_at);
+    const skipKept = keptSessionIds();
+    let s = forceNew ? null : todaySessions().find(x => !x.ended_at && !skipKept.has(x.id));
     if (!s && !forceNew) s = todaySession();
     if (!s || (forceNew && s.ended_at)) {
       s = { id: uid(), day: woDayKey(), started_at: nowISO() }; // v3.7.1: resumed earlier-day workout keeps its own day
@@ -270,9 +280,17 @@
   const staleDayLabel = wo => fmtDate(wo.day + 'T12:00:00', { weekday: 'short', month: 'short', day: 'numeric' });
   // Saved (kept) unfinished workouts live in db.meta.unfinished_kept: a NEW optional field inside meta.
   const keptUnfinished = () => (Array.isArray(db.meta.unfinished_kept) ? db.meta.unfinished_kept : []).filter(k => k && k.wo && k.wo.day);
+  const keptKey = k => (k && (k.keep_id || (k.wo && (k.wo.started_at || k.wo.day)))) || '';
+  function sessionsForKept(k) {
+    if (k && Array.isArray(k.session_ids) && k.session_ids.length) return db.sessions.filter(s => k.session_ids.includes(s.id));
+    return k && k.wo ? staleWorkoutSessions(k.wo) : [];
+  }
   function keepStaleWorkout(wo) {
-    const list = keptUnfinished().filter(k => k.wo.day !== wo.day);
-    list.push({ wo: JSON.parse(JSON.stringify(wo)), kept_at: nowISO() });
+    const sessions = (wo && wo.day === C.dayKey(nowDate()) ? woSessionsFor(wo) : staleWorkoutSessions(wo)).filter(s => !s.ended_at);
+    const ids = sessions.map(s => s.id);
+    const keep_id = (wo && wo.started_at) || (wo && wo.day) || nowISO();
+    const list = keptUnfinished().filter(k => keptKey(k) !== keep_id && !(k.wo && wo && k.wo.day === wo.day && k.wo.started_at === wo.started_at));
+    list.push({ wo: JSON.parse(JSON.stringify(wo)), kept_at: nowISO(), keep_id, session_ids: ids });
     db.meta.unfinished_kept = list;
   }
   function sessionDurationMs(s) {
@@ -343,7 +361,7 @@
       weekday: wo.dow, dayName: C.DOW_NAMES[wo.dow], dayShort: C.DOW_SHORT[wo.dow], custom: true };
     return wo.custom.mobility ? day : applyBlock(day); // v3.3.2: mobility routines skip the lifting block
   }
-  const homeDay = () => { const wo = activeWorkout(); return wo && wo.custom ? customDay(wo) : todayPlan(); };
+  const homeDay = () => { const wo = activeWorkout(); return wo && !wo.showSummary && wo.custom ? customDay(wo) : todayPlan(); };
   const ssGroups = day => C.supersetGroups((day.exercises || []).map(e => e.superset)); // PILLAR 1
   const ssName = g => (g.type === 'circuit' ? 'Circuit ' : 'Superset ') + g.letter;
   const fullRest = () => S().rest_secs || 90;
@@ -952,30 +970,36 @@
   // v3.7.0: one answer for "is today's plan day finished?" used by Home and the Plan screen.
   function todayFinishedState() {
     const day = todayPlan(), wo = activeWorkout();
+    const live = wo && !wo.showSummary ? wo : null; // v3.8.1: Home treats a finished summary as done before Done is tapped
     const finishedTs = todaySessions().slice().reverse().find(s => !!s.ended_at && workingSets(sessionSets(s.id)).length > 0 && finishedThisDay(s, day)) || null;
     const ts = todaySession();
     const total = (day.exercises || []).reduce((a, e) => a + (+e.sets || 0), 0);
     const done = setsDoneToday(day);
     const allDone = !!(total && done >= total);
-    const finished = !wo && !allDone && !!(finishedTs || (ts && ts.ended_at && workingSets(sessionSets(ts.id)).length > 0 && finishedThisDay(ts, day)));
+    const finished = !live && !allDone && !!(finishedTs || (ts && ts.ended_at && workingSets(sessionSets(ts.id)).length > 0 && finishedThisDay(ts, day)));
     return { day, wo, total, done, allDone, finished: !!finished };
   }
   // v3.7.0: count EVERY completed working set logged today (planned routine sets + manually added / Quick Log exercises)
   function setsDoneToday(day) {
-    // v3.7.1: restore the v3.6.2 rule: added exercises count only when they were part of today's plan workout,
-    // not sets from a separate Empty workout or Quick log session.
+    // v3.8.1: restore added-exercise counting from v3.7.0 without bringing back the v3.7.1 Empty-workout / Quick log extras.
+    // Added exercises count once (not twice) while the plan workout is open, and still count after Finish and after a later empty workout.
     const planDone = (day.exercises || []).reduce((a, e) => a + Math.min(+e.sets || 0, doneTodayFor(e)), 0);
-    const wo = db.meta.workout, t = todaySession();
-    if (!t || !wo || wo.day !== C.dayKey(nowDate()) || !(editedPlanWorkout(wo) || !wo.custom)) return planDone;
-    if (day !== todayPlan() && day.title !== todayPlan().title) return planDone;
-    const ids = new Set((todayPlan().exercises || []).map(e => (dbExFor(e) || {}).id).filter(Boolean));
-    const inWorkout = new Set((wo.custom ? wo.custom.exercises : todayPlan().exercises || []).map(e => (dbExFor(e) || {}).id).filter(Boolean));
-    const extra = workingSets(sessionSets(t.id)).filter(s => !ids.has(s.exercise_id) && inWorkout.has(s.exercise_id)).length;
+    const dayIds = new Set((day.exercises || []).map(e => (dbExFor(e) || {}).id).filter(Boolean));
+    const planTitle = todayPlan().title;
+    const wo = db.meta.workout, todayK = C.dayKey(nowDate());
+    const livePlan = !!(wo && wo.day === todayK && !wo.finished && !wo.showSummary && (editedPlanWorkout(wo) || !wo.custom));
+    const liveId = livePlan && todaySession() ? todaySession().id : null;
+    let extra = 0;
+    for (const s of todaySessions()) {
+      const planSess = (s.title && s.title === planTitle) || (!s.ended_at && liveId && s.id === liveId);
+      if (!planSess) continue;
+      extra += workingSets(sessionSets(s.id)).filter(x => !dayIds.has(x.exercise_id)).length;
+    }
     return planDone + extra;
   }
   function renderHero() {
     const day = homeDay(), box = $('#hero');
-    const wo = activeWorkout();
+    const wo = (() => { const w = activeWorkout(); return w && !w.showSummary ? w : null; })(); // v3.8.1: summary means Home is no longer in progress
     box.className = 'hero';
     // v3.4.1: rest-day Home class so CSS can lift Quick log above the four tiles (training-day layout unchanged)
     const home = $('#view-home'), launch = home && home.querySelector('.launch');
@@ -1029,7 +1053,7 @@
     const out = [], day = homeDay(), now = nowDate();
     let src = day, when = 'Today';
     // v3.7.1 bug 4: once today's workout is finished, Focus next moves on to the next scheduled workout in the split
-    const fs = todayFinishedState(), todayDone = !activeWorkout() && (fs.finished || fs.allDone) && day.title === fs.day.title;
+    const fs = todayFinishedState(), liveWo = (() => { const w = activeWorkout(); return w && !w.showSummary ? w : null; })(), todayDone = !liveWo && (fs.finished || fs.allDone) && day.title === fs.day.title;
     let doneNote = null;
     if (todayDone && !day.rest) {
       let nx = null, nk = 0;
@@ -1789,7 +1813,7 @@
     const empty = (t, s) => `<div class="empty-msg"><span class="em-ic">${icon('chart')}</span><b>${t}</b>${s}</div>`;
     $('#hist-lifts').innerHTML = exs.length ? exs.map(e => `<button type="button" class="list-item" data-lift="${e.id}"><span><b>${esc(e.name)}</b><small>${sessCount[e.id].size ? `${sessCount[e.id].size} session${sessCount[e.id].size > 1 ? 's' : ''}` : 'in progress'} · last ${relDays(lastBy[e.id])}</small></span>
       <span class="r">${fmtN(best[e.id] || 0)} ${U()}<small>best est. 1RM</small></span></button>`).join('') : empty('Your progress lives here', 'Finish a workout and each lift gets its own chart and PRs.');
-    const ss = done, open = sessionsSorted().filter(x => !doneIds.has(x.id) && sessionSets(x.id).length);
+    const ss = done, skipKept = keptSessionIds(), open = sessionsSorted().filter(x => !doneIds.has(x.id) && !skipKept.has(x.id) && sessionSets(x.id).length);
     const openNote = open.length ? `<p class="fine hist-open" id="hist-open">${open.length === 1 ? 'One workout is' : open.length + ' workouts are'} in progress. ${open.length === 1 ? 'It’s' : 'They’re'} marked below; tap Finish to count ${open.length === 1 ? 'it' : 'them'}.</p>` : '';
     const openRows = open.map(s => { // v3.6.0 item 3: the workout you haven't finished yet, marked "in progress"
       const sets = sessionSets(s.id), c = C.setCounts(sets);
@@ -1798,14 +1822,14 @@
     }).join('');
     // v3.7.1 bug 2: unfinished workouts from earlier days that were kept (or are still waiting for an answer) stay listed here
     const savedUnfin = [];
-    { const st = staleWorkout(); if (st) savedUnfin.push({ wo: st, stale: true });
-      for (const k of keptUnfinished()) if (!savedUnfin.some(x => x.wo.day === k.wo.day)) savedUnfin.push({ wo: k.wo, stale: false }); }
-    const savedIds = new Set(savedUnfin.flatMap(({ wo }) => staleWorkoutSessions(wo).map(x => x.id)));
-    const savedRows = savedUnfin.map(({ wo, stale }) => {
-      const sets = staleWorkoutSets(wo), c = C.setCounts(sets), title = staleWorkoutTitle(wo);
+    { const st = staleWorkout(); if (st) savedUnfin.push({ wo: st, stale: true, key: st.day, sessions: staleWorkoutSessions(st) });
+      for (const k of keptUnfinished()) savedUnfin.push({ wo: k.wo, stale: false, key: keptKey(k), sessions: sessionsForKept(k), kept: k }); }
+    const savedIds = new Set(savedUnfin.flatMap(x => (x.sessions || []).map(s => s.id)));
+    const savedRows = savedUnfin.map(({ wo, stale, key, sessions }) => {
+      const sets = (sessions || []).flatMap(x => sessionSets(x.id)), c = C.setCounts(sets), title = staleWorkoutTitle(wo);
       const names = [...new Set(sets.map(x => exById(x.exercise_id)?.name))].filter(Boolean);
-      return `<div class="list-item sess-open sess-saved" id="saved-unfin-${esc(wo.day)}"><span><b>${esc(staleDayLabel(wo))} <i class="ip-tag">Unfinished · saved</i></b><small>${esc(title)}${names.length ? ' · ' + esc(names.join(', ')) : ''} · ${c.work} set${c.work === 1 ? '' : 's'}</small></span>
-        <button type="button" class="pill-btn saved-resume" data-resume-unfin="${esc(wo.day)}"${stale ? ' data-stale="1"' : ''}>${iconFill('play')}Resume</button></div>`;
+      return `<div class="list-item sess-open sess-saved" id="saved-unfin-${esc(key)}"><span><b>${esc(staleDayLabel(wo))} <i class="ip-tag">Unfinished · saved</i></b><small>${esc(title)}${names.length ? ' · ' + esc(names.join(', ')) : ''} · ${c.work} set${c.work === 1 ? '' : 's'}</small></span>
+        <button type="button" class="pill-btn saved-resume" data-resume-unfin="${esc(key)}"${stale ? ' data-stale="1"' : ''}>${iconFill('play')}Resume</button></div>`;
     }).join('');
     $('#hist-sessions').innerHTML = savedRows + openNote + openRows + (ss.length || savedRows ? ss.filter(s => !savedIds.has(s.id)).map(s => {
       const sets = sessionSets(s.id), c = C.setCounts(sets);
@@ -1824,9 +1848,9 @@
   });
   $('#hist-lifts').addEventListener('click', e => { const b = e.target.closest('[data-lift]'); if (b) go('lift', b.dataset.lift); });
   $('#hist-sessions').addEventListener('click', e => { const rb = e.target.closest('[data-resume-unfin]'); if (rb) { // v3.7.1
-      const day = rb.dataset.resumeUnfin;
+      const key = rb.dataset.resumeUnfin;
       if (rb.dataset.stale) { const st = staleWorkout(); if (st) resumeStaleWorkout(st); return; }
-      resumeKeptWorkout(day); return; }
+      resumeKeptWorkout(key); return; }
     const o = e.target.closest('[data-open-session]'); if (o) { go('session', o.dataset.openSession); return; } const b = e.target.closest('[data-session]'); if (b) go('session', b.dataset.session); }); // v3.6.0 item 3: the in-progress row opens too
 
   // PILLAR 3: Lift Chart metric tabs. Max Weight / e1RM (Epley w × (1 + reps/30)) / Session Volume, all from working sets only
@@ -2049,10 +2073,8 @@
     const plan = C.repeatPlan(sessionSets(sid));
     if (!plan.length) { toast('Nothing to repeat: no working sets in this session'); return; }
     const cur = activeWorkout();
-    if (cur && !cur.showSummary && !force) { // V104: in-app confirm (window.confirm is blocked in home-screen apps)
-      askConfirm('Replace today’s workout?', 'Replace today’s workout plan with this one? Sets already logged today stay.', 'Replace').then(ok => { if (ok) whenIdle(() => repeatWorkout(sid, true)); });
-      return;
-    }
+    if (cur && !cur.showSummary && !force && !liveAsked) { askLiveUnfinished(() => repeatWorkout(sid, true)); return; } // v3.8.1: three choices
+    liveAsked = false;
     const today = nowDate();
     const exercises = plan.map(p => ({ id: p.id, name: exById(p.id)?.name || 'Exercise', sets: p.sets, reps: p.reps, prefill: p.prefill }));
     db.meta.workout = { day: C.dayKey(today), dow: today.getDay(), started_at: cur ? cur.started_at : nowISO(), idx: 0, rows: {},
@@ -3607,10 +3629,8 @@
     if (!staleAsked && staleWorkout()) { askStaleWorkout(() => startRoutine(id, force)); return; } // v3.7.1 bug 2
     const r = (db.routines || []).find(x => x.id === id); if (!r || !r.exercises.length) return;
     const cur = activeWorkout();
-    if (cur && !cur.showSummary && !force && !(cur.custom && cur.custom.routine === id)) {
-      askConfirm('Replace today’s workout?', `Load “${r.name}” instead of today’s workout? Sets already logged today stay.`, 'Load routine').then(ok => { if (ok) whenIdle(() => startRoutine(id, true)); });
-      return;
-    }
+    if (cur && !cur.showSummary && !force && !(cur.custom && cur.custom.routine === id) && !liveAsked) { askLiveUnfinished(() => startRoutine(id, true)); return; }
+    liveAsked = false;
     const today = nowDate();
     db.meta.workout = { day: C.dayKey(today), dow: today.getDay(), started_at: cur && !cur.showSummary ? cur.started_at : nowISO(), idx: 0, rows: {},
       custom: { title: r.name, routine: r.id, exercises: r.exercises.map(e => ({ id: e.id, name: rtName(e), sets: e.sets, reps: e.reps, superset: e.superset || null })) } };
@@ -3774,17 +3794,63 @@
       setTimeout(() => { try { el.querySelector('#sw-resume').focus({ preventScroll: true }); } catch (e) { /* ignore */ } }, 30);
     });
   }
+  // v3.8.1: same three choices when a same-day unfinished workout would otherwise be replaced (path / mobility / routine / repeat)
+  let liveAsked = false;
+  function liveUnfinishedSessions(wo) {
+    if (!wo) return [];
+    return woSessionsFor(wo).filter(s => !s.ended_at);
+  }
+  function liveUnfinishedSets(wo) { return liveUnfinishedSessions(wo).flatMap(s => sessionSets(s.id)); }
+  function liveUnfinishedTitle(wo) {
+    const t = liveUnfinishedSessions(wo).map(x => x.title).find(Boolean);
+    return t || (wo && wo.custom && wo.custom.title) || todayPlan().title || 'Workout';
+  }
+  function askLiveUnfinished(proceed) {
+    const wo = activeWorkout(); if (!wo || wo.showSummary) { proceed(); return; }
+    const sets = liveUnfinishedSets(wo), title = liveUnfinishedTitle(wo), when = 'today';
+    const info = sets.length ? `${esc(setsLabel(sets))} logged` : 'no sets logged';
+    openSheet('Unfinished workout', `<div class="leave-wo stale-wo" id="stale-wo" role="alertdialog" aria-describedby="sw-msg"><div id="sw-msg">
+        <p class="lv-warn">${icon('info')}<span><b>${esc(title)}</b> from ${esc(when)} was never finished (${info}). What should happen to it?</span></p>
+        <p class="fine lv-note">Nothing is deleted unless you choose Discard. Kept workouts stay listed in History → Sessions as “Unfinished · saved”.</p></div>
+      <div class="lv-btns"><button type="button" class="primary" id="sw-resume">${iconFill('play')}Resume Unfinished Session</button>
+        <button type="button" class="secondary" id="sw-keep">Keep It Saved &amp; Start New</button>
+        <button type="button" class="danger" id="sw-discard">Discard Unfinished</button>
+        <button type="button" class="text-btn" id="sw-cancel">Cancel</button></div></div>`, el => {
+      el.querySelector('#sw-resume').onclick = () => { closeSheet(); whenIdle(() => startWorkout()); };
+      el.querySelector('#sw-keep').onclick = () => {
+        const cur = activeWorkout(); if (cur && !cur.showSummary) keepStaleWorkout(cur);
+        delete db.meta.workout; liveAsked = true; save();
+        if (typeof woLayer !== 'undefined' && woLayer && !woLayer.closed) { woCloseCause = 'home'; closeLayer(woLayer); }
+        closeSheet(); whenIdle(() => { proceed(); renderLog(); toast(`${title} kept. Find it in History → Sessions.`, null, null, 3200); });
+      };
+      el.querySelector('#sw-discard').onclick = () => {
+        closeSheet();
+        askConfirm('Discard unfinished workout?', `Discard the unfinished ${title} from ${when}?${sets.length ? ` Its ${setsLabel(sets)} will be removed. A snapshot is saved first, and you can undo right after.` : ''}`, 'Discard', true).then(ok => {
+          if (!ok) { whenIdle(() => askLiveUnfinished(proceed)); return; }
+          snapshotNow('Before discarding an unfinished workout');
+          const cur = activeWorkout(), goneS = cur ? liveUnfinishedSessions(cur) : [], ids = new Set(goneS.map(x => x.id)), goneSets = db.sets.filter(x => ids.has(x.session_id));
+          db.sets = db.sets.filter(x => !ids.has(x.session_id)); db.sessions = db.sessions.filter(x => !ids.has(x.id));
+          if (cur) delete db.meta.workout;
+          liveAsked = true; save();
+          if (typeof woLayer !== 'undefined' && woLayer && !woLayer.closed) { woCloseCause = 'home'; closeLayer(woLayer); }
+          whenIdle(() => { proceed(); toast('Unfinished workout discarded', goneSets.length ? 'Undo' : null, () => { db.sessions.push(...goneS); db.sets.push(...goneSets); save(); rerender(); }, 5000); });
+        });
+      };
+      el.querySelector('#sw-cancel').onclick = () => closeSheet();
+      setTimeout(() => { try { el.querySelector('#sw-resume').focus({ preventScroll: true }); } catch (e) { /* ignore */ } }, 30);
+    });
+  }
   function resumeStaleWorkout(wo) {
     const cur = db.meta.workout; if (!cur || cur !== wo && cur.day !== wo.day) return;
     cur.resumed = true; cur.open = true; save(); buzz(15);
     goHome(); setTimeout(() => { rerender(); startWorkout(); }, 60);
     toast(`Resumed ${staleWorkoutTitle(cur)} from ${staleDayLabel(cur)}. Finish it, then start today’s workout.`, null, null, 3400);
   }
-  function resumeKeptWorkout(day) {
-    const k = keptUnfinished().find(x => x.wo.day === day); if (!k) return;
+  function resumeKeptWorkout(key) {
+    const k = keptUnfinished().find(x => keptKey(x) === key || x.wo.day === key); if (!k) return;
     const live = activeWorkout();
     const go = () => {
-      db.meta.unfinished_kept = keptUnfinished().filter(x => x.wo.day !== day);
+      db.meta.unfinished_kept = keptUnfinished().filter(x => keptKey(x) !== keptKey(k));
       const cur = db.meta.workout;
       if (cur && !cur.finished && !cur.showSummary && cur.day === C.dayKey(nowDate())) keepStaleWorkoutAsToday(cur);
       const wo = JSON.parse(JSON.stringify(k.wo)); wo.resumed = wo.day !== C.dayKey(nowDate()); wo.open = true; delete wo.finished;
@@ -3798,9 +3864,7 @@
     go();
   }
   function keepStaleWorkoutAsToday(cur) {
-    const list = keptUnfinished().filter(k => k.wo.day !== cur.day);
-    list.push({ wo: JSON.parse(JSON.stringify(cur)), kept_at: nowISO() });
-    db.meta.unfinished_kept = list;
+    keepStaleWorkout(cur);
   }
   let staleAsked = false; // v3.7.1 bug 2: the unfinished-workout question was answered for this start
   function startWorkout(atIdx) {
@@ -3812,7 +3876,13 @@
     if (!wo) {
       wo = db.meta.workout = { day: C.dayKey(nowDate()), dow: day.weekday, started_at: nowISO(), idx: 0, rows: {} };
       // v3.7.1 bug 1: an earlier workout was finished today and nothing is open → this is a brand-new workout, start clean
-      if (!todaySessions().some(x => !x.ended_at) && todaySessions().some(x => x.ended_at)) { wo.fresh = true; wo.prior = todaySessions().filter(x => x.ended_at).map(x => x.id); }
+      // v3.8.1: a kept unfinished session stays open beside the new workout, so the new one still starts clean
+      { const skip = keptSessionIds();
+        const openLive = todaySessions().some(x => !x.ended_at && !skip.has(x.id));
+        if ((!openLive && todaySessions().some(x => x.ended_at)) || skip.size) {
+          wo.fresh = true;
+          wo.prior = todaySessions().filter(x => x.ended_at || skip.has(x.id)).map(x => x.id);
+        } }
       // start where you left off if some sets are already done today
       const firstOpen = wo.fresh ? 0 : (day.exercises || []).findIndex(e => doneTodayFor(e) < (+e.sets || 0));
       wo.idx = firstOpen >= 0 ? firstOpen : 0;
@@ -4184,7 +4254,7 @@
     { const woS = db.meta.workout; if (woS && woS.started_at && !s.wo_started_at) s.wo_started_at = woS.started_at; }
     s.duration_ms = Math.max(0, new Date(s.ended_at) - new Date(sessionStartFor(s)));
     s.duration = fmtDuration(s.duration_ms);
-    wo.showSummary = true; save(); renderLog(); afterWorkoutBackup(); // v3.7.0: immediately update Home ring & streak
+    wo.showSummary = true; save(); hideRunningNote(); renderLog(); afterWorkoutBackup(); // v3.7.0: immediately update Home ring & streak · v3.8.1: drop the still-running note
     syncWakeLock(); // UPGRADE 2: workout over → release the wake lock
     renderWorkoutSummary();
     confetti();
@@ -5249,12 +5319,8 @@
     if (!staleAsked && staleWorkout()) { askStaleWorkout(() => startPathWorkout(id)); return; } // v3.7.1 bug 2
     const r = START_PATHS[id]; if (!r) return;
     const cur = activeWorkout();
-    if (cur && !cur.showSummary) {
-      const ok = await askConfirm('Start this workout?', 'You already have a workout on the go. Starting this one switches to it. Sets you already logged stay in History.', 'Start workout');
-      if (!ok) return;
-      if (typeof woLayer !== 'undefined' && woLayer && !woLayer.closed) { woCloseCause = 'home'; closeLayer(woLayer); }
-      db.meta.workout = null; save();
-    }
+    if (cur && !cur.showSummary && !liveAsked) { askLiveUnfinished(() => startPathWorkout(id)); return; }
+    liveAsked = false;
     const exercises = r.moves.map(m => {
       const e = C.EXERCISES[m.id];
       return { id: m.id, name: (e && e.name) || m.id, sets: m.sets, reps: m.reps };
@@ -5334,12 +5400,8 @@
     if (!staleAsked && staleWorkout()) { askStaleWorkout(() => startMobilityRoutine(id)); return; } // v3.7.1 bug 2
     const r = mobilityRoutine(id); if (!r) return;
     const cur = activeWorkout();
-    if (cur && !cur.showSummary) {
-      const ok = await askConfirm('Start this routine?', 'You already have a workout on the go. Starting this routine switches to it. Sets you already logged stay in History.', 'Start routine');
-      if (!ok) return;
-      if (typeof woLayer !== 'undefined' && woLayer && !woLayer.closed) { woCloseCause = 'home'; closeLayer(woLayer); }
-      db.meta.workout = null; save();
-    }
+    if (cur && !cur.showSummary && !liveAsked) { askLiveUnfinished(() => startMobilityRoutine(id)); return; }
+    liveAsked = false;
     const exercises = r.moves.map(m => {
       const e = C.EXERCISES[m.id];
       return { id: m.id, name: (e && e.name) || m.id, sets: m.sets, reps: m.reps };
@@ -5437,12 +5499,8 @@
     if (!staleAsked && staleWorkout()) { askStaleWorkout(() => startAiPainRoutine()); return; } // v3.7.1 bug 2
     const r = aiPainLast; if (!r || !r.plan) return;
     const cur = activeWorkout();
-    if (cur && !cur.showSummary) {
-      const ok = await askConfirm('Start this routine?', 'You already have a workout on the go. Starting this routine switches to it. Sets you already logged stay in History.', 'Start routine');
-      if (!ok) return;
-      if (typeof woLayer !== 'undefined' && woLayer && !woLayer.closed) { woCloseCause = 'home'; closeLayer(woLayer); }
-      db.meta.workout = null; save();
-    }
+    if (cur && !cur.showSummary && !liveAsked) { askLiveUnfinished(() => startAiPainRoutine()); return; }
+    liveAsked = false;
     const exercises = r.plan.moves.map(m => ({ id: m.id, name: (C.EXERCISES[m.id] && C.EXERCISES[m.id].name) || m.id, sets: m.sets, reps: m.reps }));
     exercises.forEach(ex => ensureExercise(ex));
     const t = nowDate();
@@ -6136,7 +6194,7 @@
   const SUPP_GOALS = [['muscle', 'Build Muscle & Size'], ['fatloss', 'Fat Loss'], ['cutting', 'Cutting'], ['strength', 'Strength & Power'], ['endurance', 'Endurance & Stamina'], ['general', 'General Fitness & Recovery']];
   const SUPP_DIETS = [['standard', 'Standard'], ['vegetarian', 'Vegetarian'], ['plant', 'Plant-Based']];
   const SUPP_LB_KG = 0.45359237; // exact; C.convert rounds to 0.5, which would skew dose math
-  let suppUI = null; // { w: string in current unit, custom: bool, goal, diet }
+  let suppUI = null; // { w: string in current unit, kg: number, unit: 'lb'|'kg', custom: bool, goal, diet }
 
   function suppLoadPrefs() {
     let p = null; try { p = JSON.parse(localStorage.getItem(SUPP_KEY) || 'null'); } catch (e) { p = null; }
@@ -6150,7 +6208,7 @@
   }
   function suppSavePrefs() {
     if (!suppUI) return;
-    const kg = suppKgOf(suppUI.w, U());
+    const kg = suppUI.kg > 0 ? suppUI.kg : suppKgOf(suppUI.w, suppUI.unit || U());
     const p = { v: 1, goal: suppUI.goal, diet: suppUI.diet, custom_weight: !!suppUI.custom && kg > 0, weight_kg: suppUI.custom && kg > 0 ? Math.round(kg * 1000) / 1000 : null, updated_at: new Date().toISOString() };
     try { localStorage.setItem(SUPP_KEY, JSON.stringify(p)); } catch (e) { /* storage full or blocked: guide still works */ }
   }
@@ -6168,12 +6226,27 @@
     if (f.unit === U()) return suppFmtW(+f.src);
     return suppFmtW(U() === 'lb' ? f.kg / SUPP_LB_KG : f.kg);
   }
+  function suppDisplayFromKg(kg) { return kg > 0 ? suppFmtW(U() === 'lb' ? kg / SUPP_LB_KG : kg) : ''; }
+  function suppSyncWeight() { // v3.8.1: entered weight converts when Settings units change (180 lb ↔ 81.6 kg)
+    if (!suppUI) return;
+    const u = U();
+    if (suppUI.custom) {
+      let kg = suppUI.kg;
+      if (!(kg > 0) && suppUI.w) kg = suppKgOf(suppUI.w, suppUI.unit || u);
+      if (!(kg > 0)) { const p = suppLoadPrefs(); if (p && p.kg) kg = p.kg; }
+      if (kg > 0) { suppUI.kg = kg; suppUI.w = suppDisplayFromKg(kg); }
+    } else {
+      suppUI.w = suppPrefillWeight();
+      const f = suppFitSetKg(); suppUI.kg = f ? f.kg : 0;
+    }
+    suppUI.unit = u;
+  }
   function suppInit() {
     const p = suppLoadPrefs();
-    let w = '', custom = false;
-    if (p && p.custom && p.kg) { w = suppFmtW(U() === 'lb' ? p.kg / SUPP_LB_KG : p.kg); custom = true; }
-    else w = suppPrefillWeight();
-    suppUI = { w, custom, goal: (p && p.goal) || 'muscle', diet: (p && p.diet) || 'standard' };
+    let w = '', custom = false, kg = 0;
+    if (p && p.custom && p.kg) { kg = p.kg; w = suppDisplayFromKg(kg); custom = true; }
+    else { w = suppPrefillWeight(); const f = suppFitSetKg(); kg = f ? f.kg : 0; }
+    suppUI = { w, kg, unit: U(), custom, goal: (p && p.goal) || 'muscle', diet: (p && p.diet) || 'standard' };
   }
   const suppR = n => Math.round(n);
   const suppR5 = n => Math.round(n / 5) * 5;
@@ -6298,7 +6371,7 @@
   function renderSupp() {
     ensureSuppView();
     if (!suppUI) suppInit();
-    else if (!suppUI.custom) suppUI.w = suppPrefillWeight(); // follow FitSet body weight / unit unless edited here
+    else suppSyncWeight(); // convert a typed weight and the FitSet prefill into the current unit
     const u = U(), body = $('#supp-body');
     const fit = suppFitSetKg();
     body.innerHTML = `<div class="card supp-inputs" id="supp-inputs">
@@ -6312,10 +6385,10 @@
       </div>
       <div id="supp-results" aria-live="polite"></div>`;
     const wi = $('#supp-weight');
-    wi.addEventListener('input', () => { suppUI.w = wi.value; suppUI.custom = true; suppSavePrefs(); renderSuppResults(); const rb = $('#supp-reset'); if (rb) rb.classList.toggle('hidden', !suppFitSetKg()); const h = $('#supp-hint'); if (h) h.textContent = 'Edited here. Your FitSet body weight is not changed.'; });
+    wi.addEventListener('input', () => { suppUI.w = wi.value; suppUI.custom = true; suppUI.unit = U(); suppUI.kg = suppKgOf(wi.value, U()); suppSavePrefs(); renderSuppResults(); const rb = $('#supp-reset'); if (rb) rb.classList.toggle('hidden', !suppFitSetKg()); const h = $('#supp-hint'); if (h) h.textContent = 'Edited here. Your FitSet body weight is not changed.'; });
     $('#supp-goal').addEventListener('change', e => { suppUI.goal = e.target.value; suppSavePrefs(); renderSuppResults(); });
     $('#supp-diet').addEventListener('click', e => { const b = e.target.closest('button[data-d]'); if (!b) return; buzz(6); suppUI.diet = b.dataset.d; $$('#supp-diet button').forEach(x => { const on = x === b; x.classList.toggle('on', on); x.setAttribute('aria-checked', String(on)); }); suppSavePrefs(); renderSuppResults(); });
-    const rb = $('#supp-reset'); if (rb) rb.addEventListener('click', () => { suppUI.custom = false; suppUI.w = suppPrefillWeight(); suppSavePrefs(); renderSupp(); });
+    const rb = $('#supp-reset'); if (rb) rb.addEventListener('click', () => { suppUI.custom = false; suppSyncWeight(); suppSavePrefs(); renderSupp(); });
     renderSuppResults();
   }
   // Register the view without touching the existing view tables' source lines.
